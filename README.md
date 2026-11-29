@@ -9,8 +9,9 @@ Then change the key for your voice, set a capo, and the chords, chord charts and
 | --- | --- |
 | `src/songbook.html` | The whole page: styles, markup, the song engine and the app code |
 | `src/chords.js` | Chord fingering library, loaded by the page as `window.CHORD_LIB` |
+| `src/pdf.min.js`, `src/pdf.worker.min.js` | pdf.js 3.11.174, loaded only when a PDF is opened |
 | `tools/build-chords.js` | Rebuilds the chord library from chords-db |
-| `test/*.test.js` | Engine tests: cleaning, site clutter, header reading, charts and scales, vault paths, chord styles |
+| `test/*.test.js` | Engine tests: cleaning, site clutter, header reading, charts and scales, vault paths, chord styles, wrapping and PDF layout |
 | `test/visual/*.js` | Playwright runs with a stand-in runtime: vault save, autoscroll, the two views |
 
 Inside `src/songbook.html` the code between `/*ENGINE-START*/` and `/*ENGINE-END*/` is the engine.
@@ -50,7 +51,19 @@ style and notes are kept per guitar: acoustic at the top level of the song's `my
 - Electric: starts with no capo, puts movable shapes first in the chord charts, and `Power chords`
   rewrites the sheet as root-and-fifth chords.
 
+## Playing aids
+
+- Long lines wrap on a narrow screen. A chord line and its lyric are cut into pieces at word gaps and wrap together,
+  so chords stay over their syllables (`segmentPair` in the engine).
+- The floating control also holds a metronome that clicks at the song's stored tempo. `Hear this key` under the key
+  plays the key's chord, for checking a key against your voice.
+- Songs can be marked as favorites and the song list can be filtered to them.
+- `Suggest notes` asks Claude for a short strumming or tone note. Only the title, key, tempo and chords are sent,
+  never the lyrics, and the result is labelled as a suggestion.
+- Text PDFs can be opened on the Add a song page. Text positions become columns (`layoutText`), then the usual
+  cleaner runs. Scanned PDFs and photos are not supported.
+
 ## Planned
 
 - A self-hosted build that runs from a home server, works offline, and keeps songs as files
-- PDF and photo import
+- Setlists

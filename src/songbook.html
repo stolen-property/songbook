@@ -86,7 +86,17 @@ button,input,select,textarea{font:inherit;color:inherit}
 .fixes li.ask::before{content:"?";color:var(--warn)}
 
 .sheet{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 20px;overflow-x:auto;font-family:var(--font-mono);font-size:var(--fs,15px);line-height:1.45;display:flex;flex-direction:column;gap:1.25em;min-width:0}
-.sheet pre{margin:0;font:inherit;white-space:pre}
+.sheet pre{margin:0;font:inherit;white-space:pre;overflow-x:auto}
+.sheet .ln{white-space:pre-wrap;overflow-wrap:anywhere}
+.sheet .sg{display:inline-block;vertical-align:bottom;white-space:pre}
+.sheet .sc,.sheet .sl{display:block}
+.sheet .gap{height:1.45em}
+.link.hear{align-self:flex-start}
+.head-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.head-row .modes{margin-top:0}
+.fav[aria-pressed="true"]{color:var(--brass)}
+.song-row .star{color:var(--brass);font-size:14px}
+.notes-ai{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--muted)}
 .sec-h{font:600 .74em/1 var(--font-ui);letter-spacing:.1em;text-transform:uppercase;color:var(--brass);margin-bottom:.6em}
 .ch{color:var(--chord);font-weight:600}
 .sheet.preview{max-height:520px;overflow:auto;font-size:13px}
@@ -210,6 +220,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 #scroller button{min-width:40px;height:40px;padding:0 10px;border:0;border-radius:10px;background:var(--sunk);color:var(--ink);font-size:18px;line-height:1;cursor:pointer}
 #scroller #sc-play{padding:0 14px;background:var(--accent);color:var(--accent-ink);font-size:14px;font-weight:600}
 #scroller #sc-play[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+#scroller #sc-click{font:600 13px/1 var(--font-mono)}
+#scroller #sc-click[aria-pressed="true"]{background:var(--brass);color:var(--bg)}
 #sc-level{min-width:24px;text-align:center;font:600 13px/1 var(--font-mono);color:var(--muted)}
 
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 32px);padding:10px 14px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}
@@ -245,6 +257,7 @@ button,input,select,textarea{font:inherit;color:inherit}
       <div class="view-head">
         <h1 id="songs-h">Songs</h1>
         <span class="count" id="songs-count"></span>
+        <button type="button" class="btn ghost toggle" id="fav-filter" aria-pressed="false" hidden>&#9733; Favorites</button>
         <input type="search" id="q" placeholder="Search title or artist" aria-label="Search songs">
       </div>
       <div class="vault" id="vault-bar" hidden></div>
@@ -258,8 +271,8 @@ button,input,select,textarea{font:inherit;color:inherit}
           <label class="lbl" for="paste">Paste a chord sheet</label>
           <textarea id="paste" spellcheck="false" placeholder="Paste chords and lyrics here, straight from wherever you found them."></textarea>
           <div class="row">
-            <label class="lbl" for="file">or open a .txt or .md file</label>
-            <input type="file" id="file" accept=".txt,.md,.cho,.chopro,.crd,text/plain,text/markdown">
+            <label class="lbl" for="file">or open a .txt, .md or .pdf file</label>
+            <input type="file" id="file" accept=".txt,.md,.cho,.chopro,.crd,.pdf,text/plain,text/markdown,application/pdf">
           </div>
           <div class="row"><button type="button" class="btn secondary" id="try-example">Try a messy example</button></div>
         </div>
@@ -303,6 +316,7 @@ button,input,select,textarea{font:inherit;color:inherit}
   <output id="sc-level" aria-label="Scroll speed, 1 to 10"></output>
   <button type="button" id="sc-faster" aria-label="Scroll faster">+</button>
   <button type="button" id="sc-play" aria-pressed="false" title="Space also starts and pauses">Scroll</button>
+  <button type="button" id="sc-click" aria-pressed="false" aria-label="Metronome" hidden></button>
 </div>
 
 <script src="chords.js"></script>
@@ -428,7 +442,7 @@ const Engine = (() => {
       const at = m.index;
       if (prot.some(r => at >= r[0] && at < r[1])) continue;
       if (chordParts(m[0])) chords++;
-      else if (!FILLER_RE.test(m[0])) other++;
+      else if (!FILLER_RE.test(m[0]) && !FILLER_RE.test(m[0].replace(/^[(\[]+|[)\],.;:]+$/g, ''))) other++;   // "(x2)" counts like "x2"
     }
     return chords > 0 && other === 0 ? 'chords' : 'text';
   }
@@ -494,6 +508,73 @@ const Engine = (() => {
     if (cur.name || cur.lines.length) secs.push(cur);
     secs.forEach(s => { while (s.lines.length && s.lines[s.lines.length - 1].kind === 'blank') s.lines.pop(); });
     return secs;
+  }
+  // Cuts a chord line and the lyric under it into pieces that can wrap together on a narrow screen.
+  // A cut is only made where both rows have a gap, so a word or a chord is never split and chords stay over their syllables.
+  function segmentPair(parts, lyric) {
+    const cs = parts.map(p => p.t).join('');
+    const hasLyric = lyric != null;
+    const ls = hasLyric ? String(lyric) : '';
+    const len = Math.max(cs.length, ls.length);
+    const c = cs + ' '.repeat(len - cs.length), l = ls + ' '.repeat(len - ls.length);
+    const flag = [];
+    parts.forEach(p => { for (let k = 0; k < p.t.length; k++) flag.push(!!p.c); });
+    const cuts = [0];
+    for (let i = 1; i < len; i++) {
+      if (c[i - 1] === ' ' && l[i - 1] === ' ' && (c[i] !== ' ' || l[i] !== ' ')) cuts.push(i);
+    }
+    cuts.push(len);
+    const segs = [];
+    for (let s = 0; s < cuts.length - 1; s++) {
+      const a = cuts[s], b = cuts[s + 1], chord = [];
+      let i = a;
+      while (i < b) {
+        const on = !!flag[i];
+        let j = i;
+        while (j < b && !!flag[j] === on) j++;
+        chord.push({ t: c.slice(i, j), c: on });
+        i = j;
+      }
+      if (b > a) segs.push({ chord: chord, lyric: hasLyric ? l.slice(a, b) : null });
+    }
+    return segs;
+  }
+  // The chords of each section on one line, with no lyrics. Used when asking for playing notes.
+  function chordOutline(body, n, key, map) {
+    return render(body, n, key, map).map(sec => {
+      const rows = sec.lines.filter(x => x.kind === 'chords').map(x => x.parts.map(p => p.t).join('').replace(/\s+/g, ' ').trim());
+      return rows.length ? (sec.name ? '[' + sec.name + '] ' : '') + rows.join(' | ') : '';
+    }).filter(Boolean).join('\n');
+  }
+  // Rebuilds lines of text from positioned pieces, the way a PDF stores them, turning horizontal position
+  // into spaces so chords stay over their words. items: [{str, x, y, w, h}] with y growing up the page.
+  function layoutText(items) {
+    const real = (items || []).filter(it => it && it.str && it.str.trim());
+    if (!real.length) return '';
+    const median = list => { const s = list.slice().sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+    const cw = median(real.filter(it => it.w > 0 && it.str.length >= 2).map(it => it.w / it.str.length)) || 6;
+    const lh = median(real.map(it => it.h).filter(x => x > 0)) || cw * 1.8;
+    const minX = Math.min.apply(null, real.map(it => it.x));
+    const rows = [];
+    real.slice().sort((a, b) => b.y - a.y || a.x - b.x).forEach(it => {
+      const last = rows[rows.length - 1];
+      if (last && Math.abs(last.y - it.y) <= lh * 0.4) last.items.push(it); else rows.push({ y: it.y, items: [it] });
+    });
+    const step = median(rows.slice(1).map((r, i) => rows[i].y - r.y).filter(x => x > 0)) || lh;
+    const out = [];
+    rows.forEach((row, i) => {
+      if (i && rows[i - 1].y - row.y > step * 1.7) out.push('');
+      let line = '', end = null;
+      row.items.sort((a, b) => a.x - b.x).forEach(it => {
+        const col = Math.round((it.x - minX) / cw);
+        if (col > line.length) line += ' '.repeat(col - line.length);
+        else if (line && end != null && it.x - end > cw * 0.3 && !/\s$/.test(line) && !/^\s/.test(it.str)) line += ' ';
+        line += it.str;
+        end = it.x + (it.w || it.str.length * cw);
+      });
+      out.push(line.replace(/\s+$/, ''));
+    });
+    return out.join('\n');
   }
   function collectChords(body) {
     const map = new Map();
@@ -1107,7 +1188,8 @@ const Engine = (() => {
   return { mod, parseKey, keyName, shiftKey, spell, transposeChord, classify, render, collectChords, guessKey, clean,
     difficulty, sourceOffset, defaultMy, hasSpecialVoicings, playOptions, originalShapesOption, voicings,
     toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, TUNING_NOTES,
-    chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord };
+    chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord,
+    segmentPair, chordOutline, layoutText };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 /*ENGINE-END*/
@@ -1316,6 +1398,7 @@ Em   Am9   B7   Em
     writeMy();
     hidePop();
     stopScroll();
+    stopClick();
     state.view = view;
     state.songId = view === 'song' ? id : null;
     state.confirmDelete = false;
@@ -1332,6 +1415,7 @@ Em   Am9   B7   Em
     writeMy();
     hidePop();
     stopScroll();
+    stopClick();
     state.view = view;
     state.songId = id;
     state.confirmDelete = false;
@@ -1373,7 +1457,11 @@ Em   Am9   B7   Em
       return;
     }
     const q = state.query.trim().toLowerCase();
-    const shown = all.filter(x => !q || (x.s.title + ' ' + x.s.artist).toLowerCase().indexOf(q) >= 0);
+    const anyFav = all.some(x => x.s.fav);
+    if (!anyFav) state.onlyFav = false;
+    $('#fav-filter').hidden = !anyFav;
+    $('#fav-filter').setAttribute('aria-pressed', String(!!state.onlyFav));
+    const shown = all.filter(x => (!state.onlyFav || x.s.fav) && (!q || (x.s.title + ' ' + x.s.artist).toLowerCase().indexOf(q) >= 0));
     if (!shown.length) { list.append(h('p', { class: 'cap' }, 'No song matches that search.')); return; }
     const groups = new Map();
     shown.forEach(x => { const a = x.s.artist || 'Unknown artist'; if (!groups.has(a)) groups.set(a, []); groups.get(a).push(x); });
@@ -1382,7 +1470,8 @@ Em   Am9   B7   Em
       groups.get(artist).sort((a, b) => (a.s.title || '').localeCompare(b.s.title || '')).forEach(x => {
         const s = x.s, my = Object.assign(E.defaultMy(s), s.my || {});
         const orig = soundingKey(s);
-        const row = h('button', { class: 'song-row', type: 'button', onclick: () => go('song', x.id) }, h('span', { class: 't' }, s.title || 'Untitled'));
+        const row = h('button', { class: 'song-row', type: 'button', onclick: () => go('song', x.id) },
+          h('span', { class: 't' }, s.fav ? h('span', { class: 'star', 'aria-label': 'Favorite' }, '★ ') : null, s.title || 'Untitled'));
         if (s.example) row.append(h('span', { class: 'chip eg' }, 'example'));
         if (orig) row.append(h('span', { class: 'chip' + (my.shift ? ' mine' : '') }, my.shift ? E.keyName(orig) + ' → ' + E.keyName(E.shiftKey(orig, my.shift)) : E.keyName(orig)));
         if (my.capo) row.append(h('span', { class: 'chip' }, 'capo ' + my.capo));
@@ -1397,13 +1486,28 @@ Em   Am9   B7   Em
     el.textContent = '';
     if (!secs.length) { el.append(h('p', { class: 'cap' }, emptyText || 'Nothing here yet.')); return; }
     secs.forEach(sec => {
-      const pre = h('pre');
-      sec.lines.forEach((ln, i) => {
-        if (ln.kind === 'chords') ln.parts.forEach(p => pre.append(p.c ? h('b', { class: 'ch' }, p.t) : document.createTextNode(p.t)));
-        else pre.append(document.createTextNode(ln.text));
-        if (i < sec.lines.length - 1) pre.append(document.createTextNode('\n'));
-      });
-      el.append(h('section', { class: 'sec' }, sec.name ? h('h2', { class: 'sec-h' }, sec.name) : null, pre));
+      const box = h('div', { class: 'lines' });
+      for (let i = 0; i < sec.lines.length; i++) {
+        const ln = sec.lines[i];
+        if (ln.kind === 'chords') {
+          // A chord line and the lyric under it are drawn as pieces that wrap together.
+          const next = sec.lines[i + 1];
+          const lyric = next && next.kind === 'text' ? next.text : null;
+          if (lyric != null) i++;
+          const row = h('div', { class: 'ln' });
+          E.segmentPair(ln.parts, lyric).forEach(sg => {
+            // A piece with nothing in its chord row is one row tall, so a wrapped row without chords leaves no gap.
+            const bare = sg.lyric != null && sg.chord.every(p => !p.t.trim());
+            const top = bare ? null : h('span', { class: 'sc' });
+            if (top) sg.chord.forEach(p => top.append(p.c ? h('b', { class: 'ch' }, p.t) : document.createTextNode(p.t)));
+            row.append(h('span', { class: 'sg' }, top, sg.lyric != null ? h('span', { class: 'sl' }, sg.lyric) : null));
+          });
+          box.append(row);
+        } else if (ln.kind === 'tab') box.append(h('pre', null, ln.text));
+        else if (ln.kind === 'blank') box.append(h('div', { class: 'ln gap' }));
+        else box.append(h('div', { class: 'ln' }, ln.text));
+      }
+      el.append(h('section', { class: 'sec' }, sec.name ? h('h2', { class: 'sec-h' }, sec.name) : null, box));
     });
   }
 
@@ -1495,6 +1599,7 @@ Em   Am9   B7   Em
     };
     song.my = existing && existing.my ? existing.my : E.defaultMy(song);
     if (existing && existing.vaultPath) { song.vaultPath = existing.vaultPath; song.vaultRev = existing.vaultRev || 0; }
+    if (existing && existing.fav) song.fav = true;
     const id = state.editId || uniqueId(song.title, song.artist);
     const btn = $('#save');
     btn.disabled = true;
@@ -1526,7 +1631,48 @@ Em   Am9   B7   Em
     Object.keys(FIELDS).forEach(k => { state.dirty[k] = true; });
     go('add');
   }
+  // PDFs are read in the page by pdf.js, which is only loaded the first time one is opened.
+  let pdfReady = null;
+  function loadPdfJs() {
+    if (!pdfReady) pdfReady = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'pdf.min.js';
+      s.onload = () => {
+        if (!window.pdfjsLib) { reject(new Error('pdf.js missing')); return; }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = () => { pdfReady = null; reject(new Error('pdf.js did not load')); };
+      document.head.append(s);
+    });
+    return pdfReady;
+  }
+  function readPdf(f) {
+    toast('Reading the PDF…');
+    Promise.all([loadPdfJs(), f.arrayBuffer()]).then(got => got[0].getDocument({ data: got[1], isEvalSupported: false }).promise).then(pdf => {
+      const count = Math.min(pdf.numPages, 8), pages = [];
+      let seq = Promise.resolve();
+      for (let n = 1; n <= count; n++) {
+        seq = seq.then(() => pdf.getPage(n)).then(page => page.getTextContent()).then(tc => {
+          pages.push(E.layoutText(tc.items.map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width, h: it.height }))));
+        });
+      }
+      return seq.then(() => ({ text: pages.filter(Boolean).join('\n\n'), count: count }));
+    }).then(res => {
+      if (!res.text.trim()) { toast('That PDF has no text in it. It is probably a scan, which cannot be read here.'); return; }
+      state.fileName = f.name.replace(/\.pdf$/i, '.txt');
+      state.dirty = {};
+      $('#paste').value = res.text;
+      recompute();
+      toast('Read ' + plural(res.count, 'page') + '. Check that the chords sit over the right words.');
+    }, () => toast('That PDF could not be read.'));
+  }
   function readFile(f) {
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
+      if (f.size > 15e6) { toast('That PDF is too big to read here.'); return; }
+      readPdf(f);
+      return;
+    }
     if (f.size > 2e6) { toast('That file is too big to be a chord sheet.'); return; }
     const r = new FileReader();
     r.onload = () => { state.fileName = f.name; state.dirty = {}; $('#paste').value = String(r.result || ''); recompute(); };
@@ -1631,7 +1777,8 @@ Em   Am9   B7   Em
           h('button', { class: 'step', type: 'button', 'aria-label': 'Lower the key one semitone', onclick: () => setMy({ shift: state.my.shift - 1 }) }, '−'),
           h('output', { class: 'val', id: 'key-val', 'aria-live': 'polite' }),
           h('button', { class: 'step', type: 'button', 'aria-label': 'Raise the key one semitone', onclick: () => setMy({ shift: state.my.shift + 1 }) }, '+')),
-        h('p', { class: 'cap', id: 'key-cap' })),
+        h('p', { class: 'cap', id: 'key-cap' }),
+        h('button', { class: 'link hear', type: 'button', onclick: hearKey }, 'Hear this key')),
       h('div', { class: 'grp' },
         h('div', { class: 'grp-h' }, h('h2', null, 'Capo'), h('span', { class: 'cap', id: 'capo-cap' })),
         fretboard()),
@@ -1654,9 +1801,11 @@ Em   Am9   B7   Em
         h('h1', { class: 'song-title' }, song.title || 'Untitled'),
         song.artist ? h('p', { class: 'song-artist' }, song.artist) : null,
         chips,
-        h('div', { class: 'modes', role: 'group', 'aria-label': 'Guitar' },
-          h('button', { type: 'button', 'data-mode': 'acoustic', 'aria-pressed': 'true', onclick: () => setMode('acoustic') }, 'Acoustic'),
-          h('button', { type: 'button', 'data-mode': 'electric', 'aria-pressed': 'false', onclick: () => setMode('electric') }, 'Electric'))),
+        h('div', { class: 'head-row' },
+          h('div', { class: 'modes', role: 'group', 'aria-label': 'Guitar' },
+            h('button', { type: 'button', 'data-mode': 'acoustic', 'aria-pressed': 'true', onclick: () => setMode('acoustic') }, 'Acoustic'),
+            h('button', { type: 'button', 'data-mode': 'electric', 'aria-pressed': 'false', onclick: () => setMode('electric') }, 'Electric')),
+          h('button', { class: 'btn ghost fav', id: 'fav', type: 'button', 'aria-pressed': 'false', onclick: toggleFav }, '☆ Favorite'))),
       h('div', { class: 'song-grid' },
         h('div', { class: 'sheet-col' },
           h('div', { class: 'sheet-bar' },
@@ -1671,13 +1820,17 @@ Em   Am9   B7   Em
           h('p', { class: 'cap', id: 'mode-note', hidden: true }),
           h('details', { class: 'notes', id: 'notes-box', open: !!rig().notes },
             h('summary', { id: 'notes-sum' }, 'Acoustic notes'),
-            h('textarea', { id: 'notes', rows: 3, maxlength: 2000, 'aria-labelledby': 'notes-sum', oninput: notesChanged })),
+            h('textarea', { id: 'notes', rows: 3, maxlength: 2000, 'aria-labelledby': 'notes-sum', oninput: notesChanged }),
+            h('div', { class: 'notes-ai' },
+              h('button', { class: 'link', id: 'notes-ai', type: 'button', hidden: !ask, onclick: suggestNotes }, 'Suggest notes'),
+              h('span', { id: 'notes-ai-status', 'aria-live': 'polite' }))),
           h('div', { class: 'extras', id: 'extras' }),
           h('div', { class: 'sheet', id: 'sheet' }),
           h('div', { class: 'actions', id: 'actions' })),
         panel));
     wireSheet($('#sheet'));
     applyFs();
+    renderFav();
     renderActions();
     updatePlay();
   }
@@ -1905,6 +2058,114 @@ Em   Am9   B7   Em
     bar.hidden = !bar.childNodes.length;
   }
 
+  // ---------- sound: a click at the song's tempo, and the key's chord to check it against your voice ----------
+  let audio = null;
+  const click = { on: false, timer: 0, next: 0, bpm: 0 };
+  function sound() {
+    if (!audio) { const A = window.AudioContext || window.webkitAudioContext; if (A) { try { audio = new A(); } catch (e) {} } }
+    if (audio && audio.state === 'suspended') audio.resume();
+    if (!audio) toast('This device cannot play sound from here.');
+    return audio;
+  }
+  function blip(at, freq, len, level, type) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type;
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(level, at + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+    o.connect(g);
+    g.connect(audio.destination);
+    o.start(at);
+    o.stop(at + len + 0.03);
+  }
+  function scheduleClicks() {
+    while (click.next < audio.currentTime + 0.15) { blip(click.next, 1200, 0.05, 0.25, 'square'); click.next += 60 / click.bpm; }
+  }
+  function stopClick() {
+    if (!click.on) return;
+    click.on = false;
+    clearInterval(click.timer);
+    syncScroller();
+  }
+  function toggleClick() {
+    if (click.on) { stopClick(); return; }
+    const song = state.songs.get(state.songId);
+    if (!song || !song.bpm || !sound()) return;
+    click.on = true;
+    click.bpm = song.bpm;
+    click.next = audio.currentTime + 0.08;
+    scheduleClicks();
+    click.timer = setInterval(scheduleClicks, 50);
+    syncScroller();
+  }
+  function hearKey() {
+    const key = state.play && state.play.sound;
+    if (!key || !sound()) return;
+    const root = 52 + E.mod(key.pc - 4, 12);   // E3 up to D#4, about where a guitar's low chords sit
+    [0, key.minor ? 3 : 4, 7, 12].forEach((iv, i) => blip(audio.currentTime + 0.03 + i * 0.015, 440 * Math.pow(2, (root + iv - 69) / 12), 1.8, 0.14, 'triangle'));
+  }
+
+  // ---------- favorites ----------
+  function renderFav() {
+    const b = $('#fav'), song = state.songs.get(state.songId);
+    if (!b || !song) return;
+    b.textContent = (song.fav ? '★' : '☆') + ' Favorite';
+    b.setAttribute('aria-pressed', String(!!song.fav));
+  }
+  function toggleFav() {
+    const id = state.songId, song = state.songs.get(id);
+    if (!song) return;
+    song.fav = !song.fav;
+    renderFav();
+    if (db) chain(id, () => db.collection('songs').doc(id).update({ fav: song.fav })).catch(e => toast(writeErrorText(e)));
+    else persistLocal();
+  }
+
+  // ---------- playing notes suggested by Claude ----------
+  let ask = null, asking = null;
+  function askErrorText(e) {
+    const c = e && e.code;
+    if (c === 'rate_limited') return 'Claude is busy or your usage limit was reached. Try again later.';
+    if (c === 'session_expired') return 'Sign in again to get suggestions.';
+    if (c === 'refused') return 'Claude declined to suggest notes for this song.';
+    if (c === 'empty_completion' || c === 'prompt_too_large' || c === 'invalid_request' || c === 'transform_error') return 'No suggestion came back for this song.';
+    if (c === 'upstream_error') return 'The suggestion was interrupted. Try again.';
+    return 'Suggestions are not available in this view.';
+  }
+  function suggestNotes() {
+    const ps = state.play, btn = $('#notes-ai'), status = $('#notes-ai-status');
+    if (!ask || !ps) return;
+    if (asking) { asking.abort(); return; }
+    const song = ps.song, target = rig(), electric = ps.electric;
+    const style = electric ? (target.power ? 'power chords' : 'full chords') : (state.my.simple ? 'simplified open chords' : 'chords as written');
+    const prompt = [
+      'Write a short practical playing note for a guitarist. Plain text only, at most 60 words, no preamble and no markdown.',
+      'Song: ' + (song.title || 'Untitled') + (song.artist ? ' by ' + song.artist : ''),
+      'It will be played in ' + (ps.sound ? E.keyName(ps.sound) : 'an unknown key') + '. Tempo: ' + (song.bpm ? song.bpm + ' bpm' : 'not given') + '.',
+      'Guitar: ' + (electric ? 'electric' : 'acoustic') + (ps.my.capo ? ', capo on fret ' + ps.my.capo : ', no capo') + (ps.my.tuneDown ? ', tuned down' : '') + '. Playing ' + style + '.',
+      'Chords by section:',
+      E.chordOutline(song.body, ps.off, ps.shapesKey, ps.map).slice(0, 3000),
+      electric ? 'Suggest a pickup choice, a gain level and any effects, and whether to strum, arpeggiate or palm-mute.'
+        : 'Suggest a strumming pattern written with D and U, or a fingerpicking pattern if that suits the song better, and one tip on dynamics.',
+      'If you do not know how the recording is played, give a general suggestion that fits these chords and this tempo, and say that it is a general suggestion.'
+    ].join('\n');
+    asking = new AbortController();
+    btn.textContent = 'Stop';
+    status.textContent = 'Thinking…';
+    ask(prompt, { signal: asking.signal, cache: false }).then(res => {
+      const add = 'Suggested by Claude, check it by ear:\n' + String(res.text || '').trim();
+      target.notes = ((target.notes ? target.notes.replace(/\s+$/, '') + '\n\n' : '') + add).slice(0, 2000);
+      putMy(state.songId, state.my);
+      if (target === rig() && $('#notes')) { $('#notes').value = target.notes; $('#notes-box').open = true; }
+      status.textContent = res.truncated ? 'The suggestion was cut short.' : '';
+    }, e => {
+      const c = e && e.code;
+      status.textContent = c === 'cancelled' ? '' : askErrorText(e);
+      if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].indexOf(c) >= 0) { ask = null; btn.hidden = true; }
+    }).then(() => { asking = null; btn.textContent = 'Suggest notes'; });
+  }
+
   // ---------- autoscroll and keeping the screen on ----------
   const scroll = { on: false, raf: 0, last: 0, pos: 0, level: 3 };
   function scrollRate() { return 2 + scroll.level * 2.5; }   // pixels a second
@@ -1922,6 +2183,11 @@ Em   Am9   B7   Em
     $('#sc-level').textContent = scroll.level;
     $('#sc-play').textContent = scroll.on ? 'Pause' : 'Scroll';
     $('#sc-play').setAttribute('aria-pressed', String(scroll.on));
+    const tick = $('#sc-click');
+    tick.hidden = !song.bpm;
+    tick.textContent = '♩ ' + (song.bpm || '');
+    tick.setAttribute('aria-pressed', String(click.on));
+    tick.setAttribute('aria-label', 'Metronome at ' + (song.bpm || 0) + ' beats a minute');
   }
   function setScrollLevel(d) {
     scroll.level = Math.max(1, Math.min(10, scroll.level + d));
@@ -2198,6 +2464,8 @@ Em   Am9   B7   Em
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop.target) hidePop(); });
   try { state.showCharts = localStorage.getItem(LS_CHARTS) === '1'; state.showScales = localStorage.getItem(LS_SCALES) === '1'; } catch (e) {}
   $('#sc-play').addEventListener('click', () => { if (scroll.on) stopScroll(); else startScroll(); });
+  $('#sc-click').addEventListener('click', toggleClick);
+  $('#fav-filter').addEventListener('click', () => { state.onlyFav = !state.onlyFav; renderLibrary(); });
   $('#sc-slower').addEventListener('click', () => setScrollLevel(-1));
   $('#sc-faster').addEventListener('click', () => setScrollLevel(1));
   document.addEventListener('keydown', e => {
@@ -2208,7 +2476,7 @@ Em   Am9   B7   Em
     if (scroll.on) stopScroll(); else startScroll();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') stopScroll();
+    if (document.visibilityState !== 'visible') { stopScroll(); stopClick(); }
     else if (state.view === 'song') keepAwake(true);
   });
   $('#view-song').addEventListener('click', () => keepAwake(true));
@@ -2222,6 +2490,7 @@ Em   Am9   B7   Em
   if (c && typeof c.use === 'function') {
     c.use('downloads').then(d => { dl = d || null; if (dl && state.view === 'song') renderActions(); }, () => {});
     c.use('db').then(d => { db = d || null; if (db) startDb(); else startLocal(); }, () => startLocal());
+    c.use('sample').then(s => { ask = s || null; const b = $('#notes-ai'); if (b) b.hidden = !ask; }, () => {});
     const noVault = () => { vault.state = 'absent'; refreshVault(); };
     c.use('mcp').then(m => {
       vault.mcp = m || null;

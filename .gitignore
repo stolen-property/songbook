@@ -1,3 +1,4 @@
 node_modules/
 *.png
 src/chords.json
+test/visual/*.pdf

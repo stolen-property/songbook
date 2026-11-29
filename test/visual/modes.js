@@ -30,7 +30,7 @@ const doc = '<!doctype html><html><head><meta charset=utf8><meta name=viewport c
   const snap = p => p.evaluate(() => ({
     now: document.querySelector('#now').textContent,
     note: document.querySelector('#mode-note').hidden ? null : document.querySelector('#mode-note').textContent,
-    firstLine: document.querySelector('#sheet pre').textContent.split('\n')[0],
+    firstLine: document.querySelector('#sheet .ln').textContent,
     style: document.querySelector('#t-simple').textContent + '=' + document.querySelector('#t-simple').getAttribute('aria-pressed'),
     waysHidden: document.querySelector('#ways-grp').hidden,
     capo: document.querySelector('#capo-cap').textContent,
