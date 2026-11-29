@@ -17,19 +17,21 @@ Obsidian shows up in the app within half a minute.
 In the Unraid terminal:
 
 ```
-mkdir -p /mnt/user/appdata/songbook && chown 99:100 /mnt/user/appdata/songbook
-cd /mnt/user/appdata/songbook
+mkdir -p /mnt/user/appdata/songbook && cd /mnt/user/appdata/songbook
 git clone https://github.com/stolen-property/songbook.git source     # asks for a GitHub user and token, the repo is private
+bash source/unraid/install.sh
+```
+
+The script checks first and changes nothing if the songs folder is missing or port 8085 is taken. Then it builds
+the image, starts the container as `nobody:users`, saves the template so the Docker tab can edit it, and ends
+with a `RESULT:` line. It never changes anything inside the vault. Run it with `PORT=8090` in front to use
+another port, or with `SONGS_DIR=...` if the vault is somewhere else.
+
+By hand, the script comes down to this:
+
+```
+chown 99:100 /mnt/user/appdata/songbook
 docker build -t songbook:latest source
-cp source/unraid/my-songbook.xml /boot/config/plugins/dockerMan/templates-user/
-```
-
-Then Docker tab > Add Container > Template > `songbook` > Apply. Change the web port there if 8085 is taken.
-
-If the template gives trouble (the image is built here, so there is nothing for Unraid to pull), this starts the
-same container from the terminal, and it shows up in the Docker tab like any other:
-
-```
 docker run -d --name songbook --restart unless-stopped --user 99:100 -p 8085:8080 \
   -v "/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords:/songs" \
   -v /mnt/user/appdata/songbook:/config songbook:latest
@@ -61,10 +63,11 @@ The page shows a line under the title when the server cannot do its job, and the
 ## Update
 
 ```
-cd /mnt/user/appdata/songbook/source && git pull && docker build -t songbook:latest .
+cd /mnt/user/appdata/songbook/source && git pull && bash unraid/install.sh
 ```
 
-Then restart the container from the Docker tab.
+That rebuilds the image and replaces the container with one made from it. A plain restart from the Docker tab
+keeps running the old image. Songs and play settings are outside the container and are not touched.
 
 ## What lives where
 

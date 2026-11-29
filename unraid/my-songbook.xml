@@ -8,7 +8,7 @@
   <Overview>Guitar songbook. Songs are Markdown notes in the Guitar Chords folder of the Obsidian vault.</Overview>
   <Category>Tools: Status:Stable</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <ExtraParams>--user 99:100</ExtraParams>
+  <ExtraParams>--user 99:100 --restart unless-stopped</ExtraParams>
   <Config Name="Web port" Target="8080" Default="8085" Mode="tcp" Description="Port for the songbook page" Type="Port" Display="always" Required="true" Mask="false">8085</Config>
   <Config Name="Songs folder" Target="/songs" Default="/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords" Mode="rw" Description="The Guitar Chords folder inside the Obsidian vault" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/songbook" Mode="rw" Description="Play settings (key, capo, notes, favorites) and deleted notes" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/songbook</Config>
