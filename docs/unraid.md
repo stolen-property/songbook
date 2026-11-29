@@ -24,7 +24,16 @@ docker build -t songbook:latest source
 cp source/unraid/my-songbook.xml /boot/config/plugins/dockerMan/templates-user/
 ```
 
-Then Docker tab > Add Container > Template > `songbook` > Apply.
+Then Docker tab > Add Container > Template > `songbook` > Apply. Change the web port there if 8085 is taken.
+
+If the template gives trouble (the image is built here, so there is nothing for Unraid to pull), this starts the
+same container from the terminal, and it shows up in the Docker tab like any other:
+
+```
+docker run -d --name songbook --restart unless-stopped --user 99:100 -p 8085:8080 \
+  -v "/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords:/songs" \
+  -v /mnt/user/appdata/songbook:/config songbook:latest
+```
 
 `git` and `docker` are part of stock Unraid. For the clone, use a fine-grained GitHub token limited to this
 repository with read-only "Contents" access, and keep it out of the vault. Without a token: download the
@@ -69,7 +78,9 @@ Then restart the container from the Docker tab.
 
 ## Offline and home-screen install
 
-Browsers only allow the offline copy and "Add to Home Screen" as an app over HTTPS. Put the songbook behind
+Over plain `http://` the songbook works, with three things switched off by the browser: the offline copy,
+"Add to Home Screen" as an app, and keeping the screen awake while a song scrolls. All three need HTTPS.
+Put the songbook behind
 Nginx Proxy Manager with a certificate, limited to the home network and WireGuard. Opened that way once, the
 page keeps a copy of itself and the last song list, and opens without a connection. Changes still need the server.
 
