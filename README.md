@@ -10,8 +10,8 @@ Then change the key for your voice, set a capo, and the chords, chord charts and
 | `src/songbook.html` | The whole page: styles, markup, the song engine and the app code |
 | `src/chords.js` | Chord fingering library, loaded by the page as `window.CHORD_LIB` |
 | `tools/build-chords.js` | Rebuilds the chord library from chords-db |
-| `test/*.test.js` | Engine tests: cleaning, site clutter, header reading, charts and scales, vault paths |
-| `test/visual/screens.js` | Playwright run with a stand-in runtime: vault save, autoscroll, screenshots |
+| `test/*.test.js` | Engine tests: cleaning, site clutter, header reading, charts and scales, vault paths, chord styles |
+| `test/visual/*.js` | Playwright runs with a stand-in runtime: vault save, autoscroll, the two views |
 
 Inside `src/songbook.html` the code between `/*ENGINE-START*/` and `/*ENGINE-END*/` is the engine.
 It is plain JavaScript with no browser dependencies, which is why the tests can load it in Node.
@@ -39,8 +39,18 @@ On a song, the floating control at the bottom right starts and pauses autoscroll
 sets its speed, which is remembered per song. The screen is kept awake while a song is open, where the
 device allows it.
 
+## Acoustic and Electric views
+
+Each song has two saved setups. The key is shared, because it follows the singer. Capo, tuning, chord
+style and notes are kept per guitar: acoustic at the top level of the song's `my` object, electric under `my.el`.
+
+- Acoustic: `Simple chords` swaps each chord for the easiest version that still fits. Extras and bass notes
+  are dropped, and a seventh that belongs to the key is added when it turns a barre chord into an open one.
+  It never makes a chord harder (`test/modes.test.js` checks this across keys).
+- Electric: starts with no capo, puts movable shapes first in the chord charts, and `Power chords`
+  rewrites the sheet as root-and-fifth chords.
+
 ## Planned
 
-- Acoustic and electric views of the same song
 - A self-hosted build that runs from a home server, works offline, and keeps songs as files
 - PDF and photo import

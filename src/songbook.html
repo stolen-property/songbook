@@ -160,6 +160,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 .actions .row{gap:8px}
 #md-out{width:100%;min-height:140px;font:12px/1.4 var(--font-mono);padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
 
+.modes{display:inline-grid;grid-template-columns:1fr 1fr;gap:4px;align-self:flex-start;margin-top:10px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.modes button{min-height:38px;padding:6px 18px;border:0;border-radius:9px;background:none;color:var(--muted);font-size:14px;font-weight:600;cursor:pointer}
+.modes button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.notes>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)}
+.notes textarea{display:block;width:100%;margin-top:8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font:14px/1.5 var(--font-ui);resize:vertical}
 .tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .btn.toggle[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
 .extras{display:flex;flex-direction:column;gap:10px}
@@ -439,7 +444,7 @@ const Engine = (() => {
     }
   }
   // Rewrites one chord line in a new key while keeping each chord at its original column.
-  function transposeLine(line, n, key) {
+  function transposeLine(line, n, key, map) {
     const prot = protectedRanges(line);
     const marks = [];
     let out = '';
@@ -452,7 +457,8 @@ const Engine = (() => {
       const at = m.index;
       const p = prot.some(r => at >= r[0] && at < r[1]) ? null : chordParts(m[0]);
       if (p) {
-        const t = transposeChord(p.core, n, key);
+        const moved = transposeChord(p.core, n, key);
+        const t = map ? map(moved) : moved;
         marks.push([out.length + p.pre.length, out.length + p.pre.length + t.length]);
         out += p.pre + t + p.post;
       } else out += m[0];
@@ -471,7 +477,8 @@ const Engine = (() => {
     const m = /^\[([^\]]+)\]$/.exec(t.trim());
     return !!m && !CHORD_RE.test(m[1].trim());
   }
-  function render(body, n, key) {
+  // map, when given, rewrites each chord after it is transposed (simple chords, power chords).
+  function render(body, n, key, map) {
     const secs = [];
     let cur = { name: '', lines: [] };
     String(body || '').split('\n').forEach(line => {
@@ -481,7 +488,7 @@ const Engine = (() => {
         return;
       }
       const kind = classify(line);
-      if (kind === 'chords') cur.lines.push({ kind: kind, parts: transposeLine(line, n, key) });
+      if (kind === 'chords') cur.lines.push({ kind: kind, parts: transposeLine(line, n, key, map) });
       else cur.lines.push({ kind: kind, text: line });
     });
     if (cur.name || cur.lines.length) secs.push(cur);
@@ -856,13 +863,44 @@ const Engine = (() => {
   // pasteShift is how far the chords had already been moved on the site before they were copied.
   function sourceOffset(song) { return (song.capo || 0) - tuneDownOf(song.tuning) - (song.pasteShift || 0); }
   function defaultMy(song) { return { shift: song.pasteShift || 0, capo: Math.min(9, song.capo || 0), tuneDown: tuneDownOf(song.tuning) }; }
+  // The easiest version of a chord that still fits the song: extras and bass notes are dropped, and a
+  // seventh that belongs to the key is added when that turns a barre chord into an open one (Bm to Bm7).
+  function simplifyChord(name, key) {
+    const m = CHORD_RE.exec(String(name).replace(/\*+$/, ''));
+    if (!m) return name;
+    const root = m[1], q = m[2] || '', pc = notePc(root);
+    if (q === '5') return root + '5';
+    if (/dim|°|ø|b5|#5|aug|\+/.test(q)) return root + q;
+    if (/sus/.test(q)) return root + (/sus2/.test(q) ? 'sus2' : 'sus4');
+    let cands;
+    if (/^(m|min|-)(?!aj)/.test(q)) cands = /maj|M|Δ/.test(q) ? [root + 'm'] : [root + 'm', root + 'm7'];
+    else {
+      cands = [root];
+      const deg = key ? mod(pc - key.pc, 12) : -1;
+      if (/^(7|9|11|13)/.test(q)) cands.push(root + '7');
+      else if (/^(maj|M|Δ)/.test(q)) cands.push(root + 'maj7');   // a seventh the sheet already has can stay
+      else if (key && !key.minor) { if (deg === 0 || deg === 5) cands.push(root + 'maj7'); if (deg === 7) cands.push(root + '7'); }
+      else if (key) { if (deg === 3 || deg === 8) cands.push(root + 'maj7'); if (deg === 7 || deg === 10) cands.push(root + '7'); }
+    }
+    cands.push(root + q);   // the chord as written, without its bass note, wins if nothing simpler is easier
+    let best = cands[0];
+    cands.forEach(c => { if (difficulty(c) < difficulty(best)) best = c; });
+    return best;
+  }
+  // Root and fifth only. Chords without a plain fifth are left as they are.
+  function powerChord(name) {
+    const m = CHORD_RE.exec(String(name).replace(/\*+$/, ''));
+    if (!m) return name;
+    const q = m[2] || '';
+    return /dim|°|ø|b5|#5|aug|\+/.test(q) ? m[1] + q : m[1] + '5';
+  }
   function hasSpecialVoicings(shapes) {
     return (shapes || []).some(s => {
       const nums = s.frets.filter(f => f !== 'x');
       return nums.indexOf(0) >= 0 && Math.max.apply(null, nums) >= 5;
     });
   }
-  function playOptions(song, shift) {
+  function playOptions(song, shift, simple) {
     const src = sourceOffset(song);
     const wKey = parseKey(song.key);
     const chords = collectChords(song.body).list;
@@ -873,11 +911,13 @@ const Engine = (() => {
         const off = src + shift - capo + td;
         const sKey = wKey ? shiftKey(wKey, off) : null;
         let total = 0, cost = 0;
-        const names = chords.map(c => {
-          const nm = transposeChord(c.name, off, sKey);
+        const names = [], seen = {};
+        chords.forEach(c => {
+          const moved = transposeChord(c.name, off, sKey);
+          const nm = simple ? simplifyChord(moved, sKey) : moved;
           const d = difficulty(nm);
           total += c.count; cost += d * c.count;
-          return { name: nm, hard: d >= 2 };
+          if (!seen[nm]) { seen[nm] = true; names.push({ name: nm, hard: d >= 2 }); }
         });
         const keeps = mod(off, 12) === 0;
         const score = (total ? cost / total : 0) + 0.04 * capo + (capo > 5 ? 0.4 : 0) + (td ? 0.5 : 0) + (keeps && special ? -0.75 : 0);
@@ -1067,7 +1107,7 @@ const Engine = (() => {
   return { mod, parseKey, keyName, shiftKey, spell, transposeChord, classify, render, collectChords, guessKey, clean,
     difficulty, sourceOffset, defaultMy, hasSpecialVoicings, playOptions, originalShapesOption, voicings,
     toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, TUNING_NOTES,
-    chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath };
+    chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 /*ENGINE-END*/
@@ -1495,14 +1535,50 @@ Em   Am9   B7   Em
   }
 
   // ---------- one song ----------
-  function setMy(patch) {
+  // The key is shared between the two guitars. Capo, tuning, chord style and notes are kept per guitar:
+  // acoustic at the top level of the saved setup, electric under "el".
+  function rig() {
     const my = state.my;
-    Object.assign(my, patch);
-    my.shift = Math.max(-11, Math.min(11, my.shift));
-    my.capo = Math.max(0, Math.min(9, my.capo));
-    my.tuneDown = Math.max(0, Math.min(2, my.tuneDown));
+    if (my.mode !== 'electric') return my;
+    if (!my.el) {
+      const song = state.songs.get(state.songId);
+      my.el = { capo: 0, tuneDown: song ? E.tuneDownOf(song.tuning) : 0, power: false, notes: '' };
+    }
+    return my.el;
+  }
+  function chordMap(shapesKey) {
+    const my = state.my;
+    if (my.mode === 'electric') return rig().power ? E.powerChord : null;
+    return my.simple ? (n => E.simplifyChord(n, shapesKey)) : null;
+  }
+  function setMy(patch) {
+    const my = state.my, r = rig();
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    if ('shift' in patch) my.shift = clamp(patch.shift, -11, 11);
+    if ('capo' in patch) r.capo = clamp(patch.capo, 0, 9);
+    if ('tuneDown' in patch) r.tuneDown = clamp(patch.tuneDown, 0, 2);
     updatePlay();
     putMy(state.songId, my);
+  }
+  function setMode(mode) {
+    const my = state.my;
+    if ((my.mode || 'acoustic') === mode) return;
+    my.mode = mode;
+    const r = rig();
+    updatePlay();
+    const box = $('#notes-box');
+    if (box) box.open = !!r.notes;
+    putMy(state.songId, my);
+  }
+  function toggleSimple() {
+    const my = state.my, r = rig();
+    if (my.mode === 'electric') r.power = !r.power; else my.simple = !my.simple;
+    updatePlay();
+    putMy(state.songId, my);
+  }
+  function notesChanged(e) {
+    rig().notes = e.target.value;
+    putMy(state.songId, state.my);
   }
   function setupText(o) {
     const tune = o.tuneDown === 1 ? 'tune down a half step' : o.tuneDown === 2 ? 'tune down a whole step' : '';
@@ -1517,8 +1593,8 @@ Em   Am9   B7   Em
     board.addEventListener('keydown', e => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
-      setMy({ capo: state.my.capo + (e.key === 'ArrowRight' ? 1 : -1) });
-      const b = $('.fret[data-fret="' + state.my.capo + '"]', board);
+      setMy({ capo: (rig().capo || 0) + (e.key === 'ArrowRight' ? 1 : -1) });
+      const b = $('.fret[data-fret="' + (rig().capo || 0) + '"]', board);
       if (b) b.focus();
     });
     return h('div', null, board, h('div', { class: 'fretnums', 'aria-hidden': 'true' }, cols.map(f => h('span', null, f ? String(f) : ''))));
@@ -1565,7 +1641,7 @@ Em   Am9   B7   Em
           h('div', { class: 'grp-h' }, h('h2', null, 'Tuning')),
           h('div', { class: 'seg', id: 'seg' }, ['Standard', 'Half step down', 'Whole step down'].map((label, i) =>
             h('button', { type: 'button', 'data-td': i, onclick: () => setMy({ tuneDown: i }) }, h('span', { class: 's-t' }, label), h('span', { class: 's-n' }, E.TUNING_NOTES[i]))))),
-      h('div', { class: 'grp' }, h('div', { class: 'grp-h' }, h('h2', { id: 'ways-h' })), h('div', { class: 'opts', id: 'ways' })),
+      h('div', { class: 'grp', id: 'ways-grp' }, h('div', { class: 'grp-h' }, h('h2', { id: 'ways-h' })), h('div', { class: 'opts', id: 'ways' })),
       song.shapes && song.shapes.length ? h('div', { class: 'grp' },
         h('div', { class: 'grp-h' }, h('h2', null, 'Shapes from the sheet')),
         h('div', { class: 'scroll-x' }, h('table', { class: 'shapes' }, h('tbody', { id: 'shapes' }))),
@@ -1577,17 +1653,25 @@ Em   Am9   B7   Em
         h('button', { class: 'back', type: 'button', onclick: () => go('songs') }, '← All songs'),
         h('h1', { class: 'song-title' }, song.title || 'Untitled'),
         song.artist ? h('p', { class: 'song-artist' }, song.artist) : null,
-        chips),
+        chips,
+        h('div', { class: 'modes', role: 'group', 'aria-label': 'Guitar' },
+          h('button', { type: 'button', 'data-mode': 'acoustic', 'aria-pressed': 'true', onclick: () => setMode('acoustic') }, 'Acoustic'),
+          h('button', { type: 'button', 'data-mode': 'electric', 'aria-pressed': 'false', onclick: () => setMode('electric') }, 'Electric'))),
       h('div', { class: 'song-grid' },
         h('div', { class: 'sheet-col' },
           h('div', { class: 'sheet-bar' },
             h('p', { class: 'now', id: 'now', 'aria-live': 'polite' }),
             h('div', { class: 'tools' },
+              h('button', { class: 'btn secondary toggle', id: 't-simple', type: 'button', 'aria-pressed': 'false', onclick: toggleSimple }, 'Simple chords'),
               h('button', { class: 'btn secondary toggle', id: 't-charts', type: 'button', 'aria-pressed': 'false', onclick: () => toggleExtra('showCharts', LS_CHARTS) }, 'Chord charts'),
               h('button', { class: 'btn secondary toggle', id: 't-scales', type: 'button', 'aria-pressed': 'false', onclick: () => toggleExtra('showScales', LS_SCALES) }, 'Scales'),
               h('div', { class: 'size' },
                 h('button', { class: 'btn secondary', type: 'button', 'aria-label': 'Smaller text', onclick: () => bumpFs(-1) }, 'A−'),
                 h('button', { class: 'btn secondary', type: 'button', 'aria-label': 'Larger text', onclick: () => bumpFs(1) }, 'A+')))),
+          h('p', { class: 'cap', id: 'mode-note', hidden: true }),
+          h('details', { class: 'notes', id: 'notes-box', open: !!rig().notes },
+            h('summary', { id: 'notes-sum' }, 'Acoustic notes'),
+            h('textarea', { id: 'notes', rows: 3, maxlength: 2000, 'aria-labelledby': 'notes-sum', oninput: notesChanged })),
           h('div', { class: 'extras', id: 'extras' }),
           h('div', { class: 'sheet', id: 'sheet' }),
           h('div', { class: 'actions', id: 'actions' })),
@@ -1598,8 +1682,10 @@ Em   Am9   B7   Em
     updatePlay();
   }
   function updatePlay() {
-    const song = state.songs.get(state.songId), my = state.my;
-    if (!song || !my) return;
+    const song = state.songs.get(state.songId), saved = state.my;
+    if (!song || !saved) return;
+    const r = rig(), electric = saved.mode === 'electric';
+    const my = { shift: saved.shift || 0, capo: r.capo || 0, tuneDown: r.tuneDown || 0 };   // the setup for the guitar in hand
     const wKey = E.parseKey(song.key);
     const off = E.sourceOffset(song) + my.shift - my.capo + my.tuneDown;
     const orig = soundingKey(song);
@@ -1622,18 +1708,45 @@ Em   Am9   B7   Em
       + (sound ? ' It sounds in ' + soundName + '.' : '');
     $('#sum-v').textContent = '· ' + soundName + (my.capo ? ', capo ' + my.capo : ', no capo') + (my.tuneDown ? ', tuned down' : '');
 
+    const map = chordMap(shapesKey);
+    document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-pressed', String((b.getAttribute('data-mode') === 'electric') === electric)));
+    const style = $('#t-simple');
+    style.textContent = electric ? 'Power chords' : 'Simple chords';
+    style.setAttribute('aria-pressed', String(electric ? !!r.power : !!saved.simple));
+    let modeNote = '';
+    if (electric) {
+      modeNote = r.power ? 'Power chords: root and fifth only, which stays clear with distortion.'
+        : 'Electric view: its own capo and tuning, and movable shapes come first in the chord charts.';
+    } else if (map) {
+      const swaps = [];
+      E.collectChords(song.body).list.forEach(c => {
+        const before = E.transposeChord(c.name, off, shapesKey), after = map(before);
+        if (after !== before && swaps.indexOf(after + ' for ' + before) < 0) swaps.push(after + ' for ' + before);
+      });
+      modeNote = swaps.length ? 'Simple chords: ' + swaps.slice(0, 8).join(', ') + (swaps.length > 8 ? ' and ' + (swaps.length - 8) + ' more' : '') + '.'
+        : 'Simple chords is on. These chords are already as simple as they get.';
+    }
+    $('#mode-note').textContent = modeNote;
+    $('#mode-note').hidden = !modeNote;
+    const notes = $('#notes');
+    if (document.activeElement !== notes) notes.value = r.notes || '';
+    notes.placeholder = electric ? 'Pickup, gain, effects, reminders' : 'Strumming, picking, reminders';
+    $('#notes-sum').textContent = electric ? 'Electric notes' : 'Acoustic notes';
+
     hidePop();
-    state.play = { song: song, my: my, off: off, shapesKey: shapesKey, sound: sound };
-    sheetInto($('#sheet'), E.render(song.body, off, shapesKey));
-    renderWays(song, my, soundName);
+    state.play = { song: song, my: my, off: off, shapesKey: shapesKey, sound: sound, electric: electric, map: map };
+    sheetInto($('#sheet'), E.render(song.body, off, shapesKey, map));
+    renderWays(song, my, soundName, electric, !!saved.simple);
     renderShapes(song, my, off, shapesKey, soundName);
     renderExtras();
   }
-  function renderWays(song, my, soundName) {
+  function renderWays(song, my, soundName, electric, simple) {
     const box = $('#ways');
     box.textContent = '';
+    $('#ways-grp').hidden = !!electric;   // capo shopping is an acoustic habit
+    if (electric) return;
     $('#ways-h').textContent = 'Easiest ways to play in ' + soundName;
-    const all = E.playOptions(song, my.shift);
+    const all = E.playOptions(song, my.shift, simple);
     const special = E.hasSpecialVoicings(song.shapes);
     const picks = all.filter(o => o.tuneDown === 0).slice(0, 3);
     const alt = all.find(o => o.tuneDown > 0 && ((o.keeps && special) || (picks[0] && o.score < picks[0].score - 0.3)));
@@ -1869,23 +1982,32 @@ Em   Am9   B7   Em
   }
   // Every way to finger a chord in the current setup: the sheet's own voicing first, then the library's.
   function positionsFor(name) {
-    const ps = state.play, list = [];
-    if (!ps) return list;
+    const ps = state.play;
+    if (!ps) return [];
+    let own = [], lib = [];
     if (E.mod(ps.off, 12) === 0) {
-      const own = (ps.song.shapes || []).find(x => x.name === name);
-      if (own) { const p = E.shapeToPosition(own.frets); p.sub = 'from the sheet'; list.push(p); }
+      const shape = (ps.song.shapes || []).find(x => x.name === name);
+      if (shape) { const p = E.shapeToPosition(shape.frets); p.sub = 'from the sheet'; own = [p]; }
     }
     if (ps.song.tuning !== 'custom') {
       const c = E.chartsFor(name, LIB);
-      if (c) c.positions.forEach(p => {
+      if (c) lib = c.positions.map(p => {
         const bits = [];
         if (c.approx) bits.push('closest chart: ' + c.shown);
         if (c.bass) bits.push(c.bass + ' in the bass');
         p.sub = bits.join(', ');
-        list.push(p);
+        return p;
       });
+      if (ps.electric && !/^[A-G][#b]?5$/.test(name)) {
+        // On electric, shapes with no open strings come first, then a power chord as the last choice.
+        const open = p => p.frets.indexOf(0) >= 0;
+        lib = lib.filter(p => !open(p)).concat(lib.filter(open));
+        const power = E.powerChord(name);
+        const pc = power !== name ? E.chartsFor(power, LIB) : null;
+        if (pc && pc.positions.length) { const p = pc.positions[0]; p.sub = 'power chord, ' + power; lib.push(p); }
+      }
     }
-    return list;
+    return ps.electric ? lib.concat(own) : own.concat(lib);
   }
   function chartSvg(pos, label) {
     const rows = Math.max(4, Math.max.apply(null, pos.frets.map(f => (f === 'x' ? 0 : f))));
@@ -1982,7 +2104,10 @@ Em   Am9   B7   Em
     $('#t-charts').setAttribute('aria-pressed', String(state.showCharts));
     $('#t-scales').setAttribute('aria-pressed', String(state.showScales));
     if (state.showCharts) {
-      const names = Array.from(new Set(E.collectChords(ps.song.body).list.map(c => E.transposeChord(c.name, ps.off, ps.shapesKey))));
+      const names = Array.from(new Set(E.collectChords(ps.song.body).list.map(c => {
+        const moved = E.transposeChord(c.name, ps.off, ps.shapesKey);
+        return ps.map ? ps.map(moved) : moved;
+      })));
       box.append(h('div', { class: 'box' },
         h('div', { class: 'box-h' }, h('h2', null, 'Chord charts'), ps.my.capo ? h('span', { class: 'cap' }, 'Frets count from the capo.') : null),
         names.length ? h('div', { class: 'charts' }, names.map(n => chartCard(n, true))) : h('p', { class: 'cap' }, 'No chords found in this sheet.')));
