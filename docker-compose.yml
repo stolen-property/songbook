@@ -1,0 +1,13 @@
+# Runs the songbook against the Guitar Chords folder of the Obsidian vault on Unraid.
+services:
+  songbook:
+    build: .
+    image: songbook:latest
+    container_name: songbook
+    restart: unless-stopped
+    user: "99:100"
+    ports:
+      - "8085:8080"
+    volumes:
+      - "/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords:/songs"
+      - "/mnt/user/appdata/songbook:/config"

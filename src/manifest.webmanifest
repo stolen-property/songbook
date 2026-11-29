@@ -1,0 +1,11 @@
+{
+  "name": "Songbook",
+  "short_name": "Songbook",
+  "description": "Guitar chord sheets with key, capo, chord charts and scales.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#F2F4F7",
+  "theme_color": "#1D4ED8",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

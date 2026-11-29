@@ -1,0 +1,53 @@
+# Running the songbook on Unraid
+
+The container serves the songbook page and keeps every song as a note in the `Guitar Chords` folder of the
+Obsidian vault. There is no second copy: a song saved in the app is a note in Obsidian, and a note added in
+Obsidian shows up in the app within half a minute.
+
+| Item | Value |
+|---|---|
+| Image | `songbook:latest`, built on the server from this repository |
+| Web page | `http://SERVER:8085` |
+| Songs | `/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords` mapped to `/songs` |
+| Settings | `/mnt/user/appdata/songbook` mapped to `/config` |
+| Runs as | `99:100` (nobody:users), the same owner the Obsidian container needs |
+
+## Install
+
+In the Unraid terminal:
+
+```
+mkdir -p /mnt/user/appdata/songbook && chown 99:100 /mnt/user/appdata/songbook
+cd /mnt/user/appdata/songbook
+git clone https://github.com/stolen-property/songbook.git source     # asks for a GitHub user and token, the repo is private
+docker build -t songbook:latest source
+cp source/unraid/my-songbook.xml /boot/config/plugins/dockerMan/templates-user/
+```
+
+Then Docker tab > Add Container > Template > `songbook` > Apply.
+
+## Update
+
+```
+cd /mnt/user/appdata/songbook/source && git pull && docker build -t songbook:latest .
+```
+
+Then restart the container from the Docker tab.
+
+## What lives where
+
+- Each song: `Guitar Chords/<Artist>/<Title> - <Artist>.md`. The top of the note holds title, artist, key, capo,
+  tuning and tempo; the sheet is in a `chords` code block.
+- Your key, capo, tuning, chord style, playing notes, scroll speed and favorites: `/config/state.json`,
+  keyed by note path. Renaming a note in Obsidian resets these for that song; renaming it in the app keeps them.
+- Deleting a song in the app moves its note to `/config/deleted/` with a timestamp. Nothing is erased.
+
+## Offline and home-screen install
+
+Browsers only allow the offline copy and "Add to Home Screen" as an app over HTTPS. Put the songbook behind
+Nginx Proxy Manager with a certificate, limited to the home network and WireGuard. Opened that way once, the
+page keeps a copy of itself and the last song list, and opens without a connection. Changes still need the server.
+
+## No sign-in
+
+Like the Obsidian web session, the page has no login. Keep it on the home network and WireGuard.

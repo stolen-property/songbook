@@ -1270,6 +1270,28 @@ Em   Am9   B7   Em
     editId: null, fileName: null, dirty: {}, cleaned: null, my: null, myFor: null, renderedRev: null, fs: null, confirmDelete: false,
     play: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null };
   let db = null, dl = null;
+  // Set by the self-hosted server. When present, songs are notes in the vault, reached through its API.
+  const API = typeof window.SONGBOOK_API === 'string' ? window.SONGBOOK_API : null;
+  function api(method, url, body) {
+    return fetch(API + url, { method: method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) throw { code: j.error || 'http_' + r.status, message: j.message || '' }; return j; }));
+  }
+  function loadApi() {
+    return api('GET', '/songs').then(j => {
+      const m = new Map();
+      Object.keys(j.songs || {}).forEach(k => m.set(k, j.songs[k]));
+      if (myPending && m.has(myPending.id)) m.get(myPending.id).my = myPending.my;
+      state.songs = m;
+      state.status = 'ready';
+      onSongsChanged();
+    }, () => { if (state.status !== 'ready') { state.status = 'error'; onSongsChanged(); } });
+  }
+  function startApi() {
+    state.mode = 'api';
+    loadApi();
+    // Notes can change in Obsidian at any time, so the list is refreshed while it is on screen.
+    setInterval(() => { if (document.visibilityState === 'visible' && state.view === 'songs') loadApi(); }, 30000);
+  }
   // Notes are written to the vault through the Obsidian server on the viewer's own computer.
   const VAULT_SERVER = 'host:obsidian', VAULT_TOOL = 'vault_write';
   const vault = { mcp: null, state: 'checking', busy: '', note: '' };
@@ -1315,11 +1337,17 @@ Em   Am9   B7   Em
     catch (e) { state.mode = 'memory'; showNotice(); }
   }
   function putSong(id, song) {
+    if (API) return api('PUT', '/songs/' + encodeURIComponent(id), song).then(j => {
+      if (j.id !== id) state.songs.delete(id);   // the server names a song after its note, so the id can change
+      state.songs.set(j.id, j.song);
+      return { id: j.id };
+    });
     if (db) return chain(id, () => db.collection('songs').doc(id).set(song));
     persistLocal();
     return Promise.resolve();
   }
   function removeSong(id) {
+    if (API) return api('DELETE', '/songs/' + encodeURIComponent(id)).then(() => { state.songs.delete(id); });
     if (db) return chain(id, () => db.collection('songs').doc(id).delete());
     state.songs.delete(id);
     persistLocal();
@@ -1335,7 +1363,8 @@ Em   Am9   B7   Em
     const song = state.songs.get(p.id);
     if (!song) return;
     song.my = p.my;
-    if (db) chain(p.id, () => db.collection('songs').doc(p.id).update({ my: p.my })).catch(e => toast(writeErrorText(e)));
+    if (API) api('PATCH', '/songs/' + encodeURIComponent(p.id) + '/state', { my: p.my }).catch(e => toast(writeErrorText(e)));
+    else if (db) chain(p.id, () => db.collection('songs').doc(p.id).update({ my: p.my })).catch(e => toast(writeErrorText(e)));
     else persistLocal();
   }
   function putMy(id, my) {
@@ -1345,6 +1374,8 @@ Em   Am9   B7   Em
   }
   function writeErrorText(e) {
     const c = e && e.code;
+    if (c === 'exists') return 'A note with that title and artist is already in the vault. Change one of them, or edit that song instead.';
+    if (c === 'bad_song') return 'That song could not be saved. It needs a title and some chords or lyrics.';
     if (c === 'invalid_argument') return 'That could not be saved. You may only have view access to this songbook.';
     if (c === 'quota_exceeded') return 'The songbook is full. Delete a song to make room.';
     return 'Could not save. Check your connection and try again.';
@@ -1605,13 +1636,14 @@ Em   Am9   B7   Em
     btn.disabled = true;
     btn.textContent = 'Saving…';
     state.songs.set(id, song);
-    putSong(id, song).then(() => {
-      toast(existing ? 'Changes saved' : 'Saved to your songbook');
+    putSong(id, song).then(res => {
+      const saved = (res && res.id) || id;
+      toast(existing ? 'Changes saved' : (API ? 'Saved as a note in your vault' : 'Saved to your songbook'));
       resetAddForm();
       state.myFor = null;
-      go('song', id);
+      go('song', saved);
       if (vault.state === 'ready' && !song.example) {
-        saveOneToVault(id, false, true).then(ok => { if (ok) toast(existing ? 'Changes saved here and in your vault' : 'Saved to your songbook and your vault'); });
+        saveOneToVault(saved, false, true).then(ok => { if (ok) toast(existing ? 'Changes saved here and in your vault' : 'Saved to your songbook and your vault'); });
       }
     }, e => {
       if (existing) state.songs.set(id, existing); else state.songs.delete(id);
@@ -2045,6 +2077,7 @@ Em   Am9   B7   Em
   function renderVaultBar() {
     const bar = $('#vault-bar');
     bar.textContent = '';
+    if (API) { bar.hidden = true; return; }   // self-hosted: the vault notes are the songs, nothing to copy
     const real = Array.from(state.songs.values()).filter(s => !s.example).length;
     const waiting = pendingVault().length;
     if (state.status !== 'ready' || !real || vault.state === 'checking') { bar.hidden = true; return; }
@@ -2118,7 +2151,8 @@ Em   Am9   B7   Em
     if (!song) return;
     song.fav = !song.fav;
     renderFav();
-    if (db) chain(id, () => db.collection('songs').doc(id).update({ fav: song.fav })).catch(e => toast(writeErrorText(e)));
+    if (API) api('PATCH', '/songs/' + encodeURIComponent(id) + '/state', { fav: song.fav }).catch(e => toast(writeErrorText(e)));
+    else if (db) chain(id, () => db.collection('songs').doc(id).update({ fav: song.fav })).catch(e => toast(writeErrorText(e)));
     else persistLocal();
   }
 
@@ -2487,7 +2521,8 @@ Em   Am9   B7   Em
   applyHash();
   render();
   const c = window.claude;
-  if (c && typeof c.use === 'function') {
+  if (API) { vault.state = 'absent'; startApi(); }
+  else if (c && typeof c.use === 'function') {
     c.use('downloads').then(d => { dl = d || null; if (dl && state.view === 'song') renderActions(); }, () => {});
     c.use('db').then(d => { db = d || null; if (db) startDb(); else startLocal(); }, () => startLocal());
     c.use('sample').then(s => { ask = s || null; const b = $('#notes-ai'); if (b) b.hidden = !ask; }, () => {});

@@ -10,6 +10,8 @@ Then change the key for your voice, set a capo, and the chords, chord charts and
 | `src/songbook.html` | The whole page: styles, markup, the song engine and the app code |
 | `src/chords.js` | Chord fingering library, loaded by the page as `window.CHORD_LIB` |
 | `src/pdf.min.js`, `src/pdf.worker.min.js` | pdf.js 3.11.174, loaded only when a PDF is opened |
+| `server/server.js` | Self-hosted server: page, notes API, play settings |
+| `Dockerfile`, `docker-compose.yml`, `unraid/` | Container build and the Unraid template |
 | `tools/build-chords.js` | Rebuilds the chord library from chords-db |
 | `test/*.test.js` | Engine tests: cleaning, site clutter, header reading, charts and scales, vault paths, chord styles, wrapping and PDF layout |
 | `test/visual/*.js` | Playwright runs with a stand-in runtime: vault save, autoscroll, the two views |
@@ -27,7 +29,18 @@ npm test
 No install is needed for the tests. `npm install` is only needed to rebuild the chord library
 or take screenshots.
 
-## Where it runs today
+## Self-hosted on Unraid
+
+`server/server.js` is a small Node server with no dependencies. It serves the page and keeps every song as a
+Markdown note in a folder, normally the `Guitar Chords` folder of an Obsidian vault, so the vault is the
+library and there is no database. Play settings live in `state.json` in its config folder. The page detects the
+server through `window.SONGBOOK_API` and uses its API instead of the artifact database. A service worker keeps
+an offline copy when the page is served over HTTPS.
+
+Run it locally with `SONGS_DIR=./notes CONFIG_DIR=./config npm start`. Deployment steps are in
+[docs/unraid.md](docs/unraid.md).
+
+## Where it also runs
 
 The page is published as a Claude artifact. Songs are stored in the artifact's database, and the page
 falls back to browser storage when that is not available.
@@ -65,5 +78,4 @@ style and notes are kept per guitar: acoustic at the top level of the song's `my
 
 ## Planned
 
-- A self-hosted build that runs from a home server, works offline, and keeps songs as files
 - Setlists
