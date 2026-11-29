@@ -1,6 +1,6 @@
 {
   "name": "songbook",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "description": "Guitar songbook: clean up pasted chord sheets, change key, set a capo, see chord charts and scales.",
   "scripts": {

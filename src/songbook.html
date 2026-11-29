@@ -1268,13 +1268,18 @@ Em   Am9   B7   Em
 
   const state = { view: 'songs', songId: null, songs: new Map(), status: 'loading', mode: null, query: '',
     editId: null, fileName: null, dirty: {}, cleaned: null, my: null, myFor: null, renderedRev: null, fs: null, confirmDelete: false,
-    play: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null };
+    play: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
   let db = null, dl = null;
   // Set by the self-hosted server. When present, songs are notes in the vault, reached through its API.
   const API = typeof window.SONGBOOK_API === 'string' ? window.SONGBOOK_API : null;
   function api(method, url, body) {
     return fetch(API + url, { method: method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
-      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) throw { code: j.error || 'http_' + r.status, message: j.message || '' }; return j; }));
+      .then(r => r.json().catch(() => ({})).then(j => {
+        if (!r.ok) throw { code: j.error || 'http_' + r.status, message: j.message || '' };
+        // The server says when a folder is mapped wrong or not writable, so the page can say so too.
+        if (Array.isArray(j.problems) && j.problems.join() !== state.problems.join()) { state.problems = j.problems; showNotice(); }
+        return j;
+      }));
   }
   function loadApi() {
     return api('GET', '/songs').then(j => {
@@ -1376,14 +1381,21 @@ Em   Am9   B7   Em
     const c = e && e.code;
     if (c === 'exists') return 'A note with that title and artist is already in the vault. Change one of them, or edit that song instead.';
     if (c === 'bad_song') return 'That song could not be saved. It needs a title and some chords or lyrics.';
+    if (c === 'songs_readonly') return 'The server is not allowed to change the songs folder. Check the folder setting and its owner on the server.';
+    if (c === 'settings_readonly') return 'The server is not allowed to write to its settings folder. Check its owner on the server.';
+    if (c === 'disk_full') return 'The server is out of disk space.';
     if (c === 'invalid_argument') return 'That could not be saved. You may only have view access to this songbook.';
     if (c === 'quota_exceeded') return 'The songbook is full. Delete a song to make room.';
     return 'Could not save. Check your connection and try again.';
   }
   function showNotice() {
     const n = $('#notice');
+    const bad = state.problems;
     const msg = state.mode === 'local' ? 'Songs are being kept in this browser only, so they will not follow you to another device from here.'
-      : state.mode === 'memory' ? 'This view cannot save. Songs you add will be gone when you close it.' : '';
+      : state.mode === 'memory' ? 'This view cannot save. Songs you add will be gone when you close it.'
+      : bad.indexOf('songs_missing') >= 0 ? 'The server cannot find the songs folder. Check the songs folder setting of the songbook container.'
+      : bad.indexOf('songs_readonly') >= 0 ? 'The server can read the songs folder but is not allowed to change it, so songs cannot be added, edited or deleted. Check the songs folder setting of the songbook container, and that the folder belongs to nobody:users.'
+      : bad.indexOf('settings_readonly') >= 0 ? 'The server is not allowed to write to its settings folder, so your key, capo, notes and favorites will not be kept. Check that the folder belongs to nobody:users.' : '';
     n.textContent = msg;
     n.hidden = !msg;
   }
@@ -1479,7 +1491,7 @@ Em   Am9   B7   Em
     renderVaultBar();
     if (state.status === 'loading') { list.append(h('p', { class: 'cap' }, 'Opening your songbook…')); return; }
     if (state.status === 'slow') { list.append(h('p', { class: 'cap' }, 'Your saved songs are not reachable yet. Still trying.')); return; }
-    if (state.status === 'error') { list.append(h('p', { class: 'cap' }, 'Your saved songs could not be loaded in this view.')); return; }
+    if (state.status === 'error') { list.append(h('p', { class: 'cap' }, API ? 'The songbook server did not answer. Check that its container is running, then reload.' : 'Your saved songs could not be loaded in this view.')); return; }
     if (!all.length) {
       list.append(h('div', { class: 'empty' },
         h('h2', null, 'No songs yet'),

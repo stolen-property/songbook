@@ -26,6 +26,29 @@ cp source/unraid/my-songbook.xml /boot/config/plugins/dockerMan/templates-user/
 
 Then Docker tab > Add Container > Template > `songbook` > Apply.
 
+`git` and `docker` are part of stock Unraid. For the clone, use a fine-grained GitHub token limited to this
+repository with read-only "Contents" access, and keep it out of the vault. Without a token: download the
+repository as a ZIP from GitHub in a browser, unpack it to `/mnt/user/appdata/songbook/source`, and carry on
+from the `docker build` line.
+
+## Check it worked
+
+- The Docker tab shows the container as **healthy** within a minute.
+- `http://SERVER:8085` lists the songs already in `Guitar Chords`.
+- Add a song in the app, then look in Obsidian: the note is under `Guitar Chords/<Artist>/`.
+
+## If something is wrong
+
+The page shows a line under the title when the server cannot do its job, and the container log
+(Docker tab > songbook > Logs) has a `SETUP PROBLEM` line that names the folder. The container also turns
+**unhealthy** after a few minutes.
+
+| What you see | Cause | Fix |
+|---|---|---|
+| No songs listed, and "not allowed to change" the songs folder | The songs folder path in the template does not match the vault. Docker then makes an empty folder at the mistyped path, owned by root. | Correct the path in the template, and delete the empty folder Docker made. |
+| Songs listed, but they cannot be added or edited | The `Guitar Chords` folder is not owned by `nobody:users`. | `chown -R 99:100 "/mnt/user/appdata/obsidian/Obsidian Vault/Guitar Chords"` |
+| Key, capo, notes and favorites are not kept | `/mnt/user/appdata/songbook` is not owned by `nobody:users`. | `chown 99:100 /mnt/user/appdata/songbook` |
+
 ## Update
 
 ```
@@ -40,7 +63,9 @@ Then restart the container from the Docker tab.
   tuning and tempo; the sheet is in a `chords` code block.
 - Your key, capo, tuning, chord style, playing notes, scroll speed and favorites: `/config/state.json`,
   keyed by note path. Renaming a note in Obsidian resets these for that song; renaming it in the app keeps them.
-- Deleting a song in the app moves its note to `/config/deleted/` with a timestamp. Nothing is erased.
+- Deleting a song in the app moves its note to `/config/deleted/`, named with the date and time. Nothing is
+  erased; to bring a song back, move its note back into `Guitar Chords/<Artist>/` and remove the date from the name.
+- A note is written beside its final place and renamed in, so Obsidian never sees half a note.
 
 ## Offline and home-screen install
 

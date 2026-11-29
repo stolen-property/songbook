@@ -64,5 +64,59 @@ const call = async (method, url, body) => { const r = await fetch(base + url, { 
   assert(page.startsWith('<!doctype html>') && page.includes('window.SONGBOOK_API="api"') && page.includes('<title>'));
   assert.strictEqual((await fetch(base + '/chords.js')).status, 200); assert.strictEqual((await fetch(base + '/sw.js')).status, 200);
   assert.strictEqual((await fetch(base + '/server/server.js')).status, 404);
+  // a healthy setup reports no problems, deleted notes carry a readable date, and no drafts are left behind
+  r = await call('GET', '/api/health'); assert.strictEqual(r.status, 200); assert.deepStrictEqual(r.data.problems, []);
+  r = await call('GET', '/api/songs'); assert.deepStrictEqual(r.data.problems, []);
+  assert(/^\d{4}-\d\d-\d\d \d{6} Shenandoah - Traditional\.md$/.test(fs.readdirSync(path.join(config, 'deleted'))[0]));
+  const everything = fs.readdirSync(songs, { recursive: true }).map(String);
+  assert(everything.length > 0 && everything.every(f => !path.basename(f).startsWith('.songbook-')), 'draft left behind: ' + everything.join(', '));
+  await permissions();
   console.log('SERVER TESTS PASSED');
 })().then(() => { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }, e => { srv.kill(); console.error(e); process.exit(1); });
+
+// Wrong owner on a folder is the likeliest setup mistake on Unraid. Folder permissions do not bind root,
+// so this part needs to start as root and run the server as another user; otherwise it is skipped.
+async function permissions() {
+  if (!process.getuid || process.getuid() !== 0) { console.log('  (permission cases skipped: not running as root)'); return; }
+  const USER = 65534;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'songbook-perm-'));
+  fs.chmodSync(root, 0o755);
+  const note = '---\ntitle: Shenandoah\nartist: Traditional\nkey: D\n---\n```chords\nD      G\nOh Shenandoah\n```\n';
+  const newSong = { title: 'Amazing Grace', artist: 'John Newton', key: 'G', body: 'G     C\nAmazing grace' };
+  const run = async (name, lockSongs, lockConfig, check) => {
+    const dir = path.join(root, name), s = path.join(dir, 'songs'), c = path.join(dir, 'config'), port = 20000 + Math.floor(Math.random() * 2000);
+    fs.mkdirSync(path.join(s, 'Traditional'), { recursive: true }); fs.mkdirSync(c, { recursive: true });
+    fs.writeFileSync(path.join(s, 'Traditional', 'Shenandoah - Traditional.md'), note);
+    for (const [d, locked] of [[s, lockSongs], [c, lockConfig]]) if (!locked) fs.cpSync(d, d + '.own', { recursive: true }), fs.rmSync(d, { recursive: true }), fs.renameSync(d + '.own', d), chownAll(d, USER);
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'server.js')], { uid: USER, gid: USER, env: Object.assign({}, process.env, { SONGS_DIR: s, CONFIG_DIR: c, PORT: String(port) }), stdio: ['ignore', 'pipe', 'pipe'] });
+    let log = ''; child.stderr.on('data', d => { log += d; });
+    await new Promise(ok => child.stdout.once('data', ok));
+    const go = async (method, url, body) => { const r = await fetch('http://127.0.0.1:' + port + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, data: await r.json().catch(() => null) }; };
+    try { await check(go, s, c, () => log); } finally { child.kill(); }
+  };
+  const id = 'traditional-shenandoah-traditional', shen = ['Traditional', 'Shenandoah - Traditional.md'];
+  // settings folder not writable: songs still save, settings are refused out loud, and nothing is deleted
+  await run('config-locked', false, true, async (go, s, c, log) => {
+    let r = await go('GET', '/api/health'); assert.strictEqual(r.status, 503); assert.deepStrictEqual(r.data.problems, ['settings_readonly']);
+    assert((await go('GET', '/api/songs')).data.songs[id]);
+    r = await go('PATCH', '/api/songs/' + id + '/state', { fav: true }); assert.strictEqual(r.status, 500); assert.strictEqual(r.data.error, 'settings_readonly');
+    r = await go('PUT', '/api/songs/new', newSong); assert.strictEqual(r.status, 200); assert.deepStrictEqual(r.data.problems, ['settings_readonly']);
+    assert(fs.existsSync(path.join(s, 'John Newton', 'Amazing Grace - John Newton.md')));
+    r = await go('DELETE', '/api/songs/' + id); assert.strictEqual(r.status, 500); assert.strictEqual(r.data.error, 'settings_readonly');
+    assert(fs.existsSync(path.join(s, ...shen)), 'a note must not be removed when it cannot be kept in the deleted folder');
+    assert(/SETUP PROBLEM: The settings folder/.test(log()));
+  });
+  // songs folder not writable: reading works, every change is refused with a reason, and no stray copies appear
+  await run('songs-locked', true, false, async (go, s, c, log) => {
+    let r = await go('GET', '/api/health'); assert.strictEqual(r.status, 503); assert.deepStrictEqual(r.data.problems, ['songs_readonly']);
+    assert((await go('GET', '/api/songs')).data.songs[id]);
+    r = await go('PUT', '/api/songs/new', newSong); assert.strictEqual(r.status, 500); assert.strictEqual(r.data.error, 'songs_readonly');
+    r = await go('DELETE', '/api/songs/' + id); assert.strictEqual(r.status, 500); assert.strictEqual(r.data.error, 'songs_readonly');
+    assert(fs.existsSync(path.join(s, ...shen)));
+    const bin = path.join(c, 'deleted'); assert(!fs.existsSync(bin) || fs.readdirSync(bin).length === 0, 'a refused delete must not leave a copy behind');
+    r = await go('PATCH', '/api/songs/' + id + '/state', { fav: true }); assert.strictEqual(r.status, 200);
+    assert(/SETUP PROBLEM: The songs folder/.test(log()));
+  });
+  fs.rmSync(root, { recursive: true, force: true });
+}
+function chownAll(p, id) { fs.chownSync(p, id, id); if (fs.statSync(p).isDirectory()) for (const f of fs.readdirSync(p)) chownAll(path.join(p, f), id); }

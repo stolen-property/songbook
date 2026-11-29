@@ -47,12 +47,40 @@ let state = { version: 1, songs: {} };
 try { const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); if (saved && saved.songs) state = saved; } catch (e) { /* first run */ }
 let saving = Promise.resolve();
 function saveState() {
-  saving = saving.then(async () => {
+  const run = saving.then(async () => {
     await fsp.mkdir(CONFIG, { recursive: true });
     await fsp.writeFile(STATE_FILE + '.tmp', JSON.stringify(state, null, 1));
     await fsp.rename(STATE_FILE + '.tmp', STATE_FILE);
-  }).catch(e => console.error('could not save play settings:', e.message));
-  return saving;
+  });
+  saving = run.catch(() => {});   // one failed save must not block the next
+  return run;
+}
+
+// ---- setup problems: a wrong folder mapping or wrong owner, reported to the page instead of failing quietly ----
+async function canWrite(dir) {
+  try { await fsp.access(dir, fs.constants.W_OK | fs.constants.X_OK); return true; } catch (e) { return false; }
+}
+async function problems() {
+  const out = [];
+  const songs = await fsp.stat(SONGS).catch(() => null);
+  if (!songs || !songs.isDirectory()) out.push('songs_missing');
+  else if (!(await canWrite(SONGS))) out.push('songs_readonly');
+  await fsp.mkdir(CONFIG, { recursive: true }).catch(() => {});
+  if (!(await canWrite(CONFIG))) out.push('settings_readonly');
+  return out;
+}
+const DENIED = ['EACCES', 'EPERM', 'EROFS'];
+// Turns a file-system refusal into a code the page can explain.
+async function explain(e) {
+  if (e.status) return e;
+  if (DENIED.indexOf(e.code) >= 0) {
+    // A move between the two folders names both, so ask which folder is actually the unwritable one.
+    const touchesConfig = [e.path, e.dest].some(x => String(x || '').indexOf(CONFIG) === 0);
+    const bad = await problems();
+    return fail(500, touchesConfig && bad.indexOf('settings_readonly') >= 0 ? 'settings_readonly' : 'songs_readonly');
+  }
+  if (e.code === 'ENOSPC') return fail(507, 'disk_full');
+  return e;
 }
 
 // ---- reading the notes ----
@@ -126,7 +154,12 @@ async function putSong(id, input, replace) {
   const old = before ? before.path : null;
   if (old !== rel && fs.existsSync(target) && !replace) throw fail(409, 'exists');
   await fsp.mkdir(path.dirname(target), { recursive: true });
-  await fsp.writeFile(target, E.toMarkdown(song), { mode: 0o644 });
+  // Written beside the note and renamed into place, so Obsidian never sees half a note.
+  const draft = path.join(path.dirname(target), '.songbook-' + process.pid + '-' + Date.now() + '.tmp');
+  try {
+    await fsp.writeFile(draft, E.toMarkdown(song), { mode: 0o644 });
+    await fsp.rename(draft, target);
+  } catch (e) { await fsp.rm(draft, { force: true }).catch(() => {}); throw e; }
   if (old && old !== rel) {
     // Title or artist changed: the note moves, and its play settings move with it.
     await fsp.rm(within(old), { force: true });
@@ -137,10 +170,10 @@ async function putSong(id, input, replace) {
   if (input.my && typeof input.my === 'object' && JSON.stringify(input.my).length < 10000) keep.my = input.my;
   if (typeof input.fav === 'boolean') keep.fav = input.fav;
   state.songs[rel] = keep;
-  await saveState();
+  await saveState().catch(e => console.error('could not save play settings:', e.message));
   const after = await library();
   const newId = Object.keys(after).find(k => after[k].path === rel);
-  return { id: newId, song: after[newId] };
+  return { id: newId, song: after[newId], problems: await problems() };
 }
 async function patchState(id, input) {
   const song = (await library())[id];
@@ -152,14 +185,21 @@ async function patchState(id, input) {
   await saveState();
   return { ok: true };
 }
+const two = n => String(n).padStart(2, '0');
+const stamp = d => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds());
 async function deleteSong(id) {
   const song = (await library())[id];
   if (!song) throw fail(404, 'not_found');
   // Nothing is destroyed: the note is moved out of the vault into the config folder.
   const bin = path.join(CONFIG, 'deleted');
   await fsp.mkdir(bin, { recursive: true });
-  const from = within(song.path), to = path.join(bin, Date.now() + ' ' + path.basename(song.path));
-  await fsp.rename(from, to).catch(async () => { await fsp.copyFile(from, to); await fsp.rm(from); });
+  const from = within(song.path), to = path.join(bin, stamp(new Date()) + ' ' + path.basename(song.path));
+  try { await fsp.rename(from, to); }
+  catch (e) {
+    if (e.code !== 'EXDEV') throw e;   // the two folders are separate mounts in Docker, so copy then remove
+    await fsp.copyFile(from, to);
+    try { await fsp.rm(from); } catch (e2) { await fsp.rm(to, { force: true }).catch(() => {}); throw e2; }
+  }
   await fsp.rmdir(path.dirname(from)).catch(() => {});
   delete state.songs[song.path];
   await saveState();
@@ -186,8 +226,11 @@ async function handle(req, res) {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
   const m = /^\/api\/songs\/([^/]+)(\/state)?$/.exec(p);
-  if (p === '/api/health') return json(res, 200, { ok: true, songs: Object.keys(await library()).length, folder: SONGS });
-  if (p === '/api/songs' && req.method === 'GET') return json(res, 200, { songs: await library() });
+  if (p === '/api/health') {
+    const bad = await problems();
+    return json(res, bad.length ? 503 : 200, { ok: !bad.length, songs: Object.keys(await library()).length, folder: SONGS, problems: bad });
+  }
+  if (p === '/api/songs' && req.method === 'GET') return json(res, 200, { songs: await library(), problems: await problems() });
   if (m) {
     const id = decodeURIComponent(m[1]);
     if (m[2] && req.method === 'PATCH') return json(res, 200, await patchState(id, await readJson(req)));
@@ -202,11 +245,24 @@ async function handle(req, res) {
   throw fail(404, 'not_found');
 }
 
+// Outside Docker a missing folder is simply made; inside Docker both folders are mounts and always exist.
+for (const dir of [SONGS, CONFIG]) { try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { /* reported by problems() */ } }
+
 const server = http.createServer((req, res) => {
-  handle(req, res).catch(e => {
+  handle(req, res).catch(async err => {
+    const e = await explain(err);
     if (!e.status) console.error(req.method, req.url, e);
+    else if (e !== err) console.error(req.method, req.url, e.code + ':', err.message);
     if (!res.headersSent) json(res, e.status || 500, { error: e.code || 'server_error' });
   });
 });
-server.listen(PORT, () => console.log('Songbook listening on port ' + PORT + ', notes in ' + SONGS + ', settings in ' + CONFIG));
+const SAY = {
+  songs_missing: 'The songs folder ' + SONGS + ' does not exist. Check the folder mapping.',
+  songs_readonly: 'The songs folder ' + SONGS + ' is not writable by this user, so songs cannot be added or changed. Check the folder mapping and its owner.',
+  settings_readonly: 'The settings folder ' + CONFIG + ' is not writable by this user, so key, capo, notes and favorites will not be kept. Check its owner.'
+};
+server.listen(PORT, async () => {
+  console.log('Songbook listening on port ' + PORT + ', notes in ' + SONGS + ', settings in ' + CONFIG);
+  (await problems()).forEach(k => console.error('SETUP PROBLEM: ' + SAY[k]));
+});
 process.on('SIGTERM', () => server.close(() => process.exit(0)));

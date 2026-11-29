@@ -37,6 +37,10 @@ library and there is no database. Play settings live in `state.json` in its conf
 server through `window.SONGBOOK_API` and uses its API instead of the artifact database. A service worker keeps
 an offline copy when the page is served over HTTPS.
 
+A wrong folder mapping or owner is reported on the page, in the server log and by `/api/health`, which the
+container's health check reads. Notes are written whole or not at all, and a deleted song is moved to the
+config folder, never erased.
+
 Run it locally with `SONGS_DIR=./notes CONFIG_DIR=./config npm start`. Deployment steps are in
 [docs/unraid.md](docs/unraid.md).
 
