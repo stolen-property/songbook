@@ -37,10 +37,44 @@ docker run -d --name songbook --restart unless-stopped --user 99:100 -p 8085:808
   -v /mnt/user/appdata/songbook:/config songbook:latest
 ```
 
-`git` and `docker` are part of stock Unraid. For the clone, use a fine-grained GitHub token limited to this
-repository with read-only "Contents" access, and keep it out of the vault. Without a token: download the
-repository as a ZIP from GitHub in a browser, unpack it to `/mnt/user/appdata/songbook/source`, and carry on
-from the `docker build` line.
+`git` and `docker` are part of stock Unraid.
+
+### Private repository: a deploy key instead of a token
+
+A deploy key is an SSH key that can read this one repository and nothing else, so no token is typed or stored.
+Make the key on the server (it lands on the flash drive, because `/root/.ssh` points to `/boot/config/ssh/root`):
+
+```
+mkdir -p /root/.ssh /mnt/user/appdata/songbook
+ssh-keygen -q -t ed25519 -N '' -C songbook-deploy@$(hostname) -f /root/.ssh/songbook_deploy
+cat /root/.ssh/songbook_deploy.pub
+```
+
+Add the printed line under the repository's Settings > Deploy keys, with write access left off. Then:
+
+```
+cd /mnt/user/appdata/songbook
+GIT_SSH_COMMAND='ssh -i /root/.ssh/songbook_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new' \
+  git clone git@github.com:stolen-property/songbook.git source
+git -C source config core.sshCommand 'ssh -i /root/.ssh/songbook_deploy -o IdentitiesOnly=yes'
+bash source/unraid/install.sh 2>&1 | tee install.log
+```
+
+The second-to-last line makes later `git pull`s in that folder use the same key. To take the access away, delete
+the deploy key on GitHub.
+
+Without a key or token: download the repository as a ZIP from GitHub in a browser, unpack it to
+`/mnt/user/appdata/songbook/source`, and run the install script from there.
+
+### In the Docker tab
+
+The container shows as `songbook`, healthy, with its update status as "not available": the image is built on the
+server, so there is nothing for Unraid to check or pull. Do not use **force update** on it; update with the
+command under Update below.
+
+Turn **Autostart** on for it. Autostart is the list Unraid starts after a reboot; Unraid stops containers
+itself at shutdown, so Docker's restart policy (`unless-stopped`, kept here for crashes) would leave it stopped.
+The switch is kept by container name, so it stays on through updates.
 
 ## Check it worked
 

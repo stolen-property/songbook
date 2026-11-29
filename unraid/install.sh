@@ -75,7 +75,8 @@ docker logs --tail 5 "$NAME" 2>&1 | sed 's/^/log: /'
 ip="$(ip route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
 url="http://${ip:-SERVER}:$PORT"
 case "$health" in
-  *'"ok":true'*) printf '\nRESULT: OK. Songs found: %s. Open %s\n' "$(echo "$health" | sed -n 's/.*"songs":\([0-9]*\).*/\1/p')" "$url" ;;
+  *'"ok":true'*) printf '\nRESULT: OK. Songs found: %s. Open %s\n' "$(echo "$health" | sed -n 's/.*"songs":\([0-9]*\).*/\1/p')" "$url"
+                 [ ! -d "$TEMPLATES" ] || grep -qs "^$NAME\b" /var/lib/docker/unraid-autostart || echo "Turn on Autostart for $NAME in the Docker tab so it starts after a reboot." ;;
   "")            printf '\nRESULT: PROBLEM. The container did not answer. See the log lines above.\n'; exit 1 ;;
   *)             printf '\nRESULT: RUNNING WITH A PROBLEM. %s\n' "$health"
                  [ "$writable" = yes ] || printf 'The songs folder is not writable by nobody:users. To fix:\n  chown -R 99:100 "%s"\n' "$SONGS"
