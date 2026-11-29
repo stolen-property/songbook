@@ -34,7 +34,7 @@ h1,h2,h3,p{margin:0}
 h1,h2,h3{text-wrap:balance}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.wrap{max-width:1120px;margin-inline:auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:18px 72px;display:flex;flex-direction:column;gap:22px}
+.wrap{max-width:1120px;margin-inline:auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:18px 104px;display:flex;flex-direction:column;gap:22px}
 
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .brand{font:700 20px/1.1 var(--font-display);letter-spacing:-.01em;color:var(--ink);text-decoration:none}
@@ -199,7 +199,15 @@ button,input,select,textarea{font:inherit;color:inherit}
 .nk-t.r{fill:var(--accent-ink)}
 .nk-num{fill:var(--muted);font:10px var(--font-mono);text-anchor:middle}
 
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 32px);padding:10px 14px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}
+.vault{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:-4px 0 16px;font-size:13px;color:var(--muted)}
+.vault .btn{min-height:34px;padding:6px 12px;font-size:13px}
+#scroller{position:fixed;z-index:15;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:4px;padding:5px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 6px 20px rgba(0,0,0,.18)}
+#scroller button{min-width:40px;height:40px;padding:0 10px;border:0;border-radius:10px;background:var(--sunk);color:var(--ink);font-size:18px;line-height:1;cursor:pointer}
+#scroller #sc-play{padding:0 14px;background:var(--accent);color:var(--accent-ink);font-size:14px;font-weight:600}
+#scroller #sc-play[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+#sc-level{min-width:24px;text-align:center;font:600 13px/1 var(--font-mono);color:var(--muted)}
+
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(72px + env(safe-area-inset-bottom,0px));max-width:calc(100vw - 32px);padding:10px 14px;border-radius:10px;background:var(--ink);color:var(--bg);font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.show{opacity:1}
 
 @media (max-width:900px){
@@ -234,6 +242,7 @@ button,input,select,textarea{font:inherit;color:inherit}
         <span class="count" id="songs-count"></span>
         <input type="search" id="q" placeholder="Search title or artist" aria-label="Search songs">
       </div>
+      <div class="vault" id="vault-bar" hidden></div>
       <div id="songs-list"><p class="cap">Opening your songbook…</p></div>
     </section>
 
@@ -284,6 +293,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="pop" hidden></div>
+<div id="scroller" role="group" aria-label="Autoscroll" hidden>
+  <button type="button" id="sc-slower" aria-label="Scroll slower">&minus;</button>
+  <output id="sc-level" aria-label="Scroll speed, 1 to 10"></output>
+  <button type="button" id="sc-faster" aria-label="Scroll faster">+</button>
+  <button type="button" id="sc-play" aria-pressed="false" title="Space also starts and pauses">Scroll</button>
+</div>
 
 <script src="chords.js"></script>
 <script>
@@ -1036,6 +1051,14 @@ const Engine = (() => {
     const base = (song.title || 'Untitled') + (song.artist ? ' - ' + song.artist : '');
     return base.replace(/[\\\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim() + '.md';
   }
+  // Where a song's note lives in the Obsidian vault: Guitar Chords/Artist/Title - Artist.md
+  function cleanName(s) {
+    return String(s || '').replace(/[\\\/:*?"<>|#^\[\]]/g, '').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '');
+  }
+  function vaultPath(song) {
+    const title = cleanName(song.title) || 'Untitled', artist = cleanName(song.artist);
+    return 'Guitar Chords/' + (artist || 'Unknown artist') + '/' + title + (artist ? ' - ' + artist : '') + '.md';
+  }
   function slug(s) {
     return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '');
@@ -1044,7 +1067,7 @@ const Engine = (() => {
   return { mod, parseKey, keyName, shiftKey, spell, transposeChord, classify, render, collectChords, guessKey, clean,
     difficulty, sourceOffset, defaultMy, hasSpecialVoicings, playOptions, originalShapesOption, voicings,
     toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, TUNING_NOTES,
-    chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName };
+    chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 /*ENGINE-END*/
@@ -1123,8 +1146,11 @@ Em   Am9   B7   Em
 
   const state = { view: 'songs', songId: null, songs: new Map(), status: 'loading', mode: null, query: '',
     editId: null, fileName: null, dirty: {}, cleaned: null, my: null, myFor: null, renderedRev: null, fs: null, confirmDelete: false,
-    play: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {} };
+    play: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null };
   let db = null, dl = null;
+  // Notes are written to the vault through the Obsidian server on the viewer's own computer.
+  const VAULT_SERVER = 'host:obsidian', VAULT_TOOL = 'vault_write';
+  const vault = { mcp: null, state: 'checking', busy: '', note: '' };
 
   function h(tag, attrs) {
     const el = document.createElement(tag);
@@ -1212,7 +1238,7 @@ Em   Am9   B7   Em
     if (state.view === 'songs') renderLibrary();
     else if (state.view === 'song') {
       const song = state.songs.get(state.songId);
-      if (!song || song.rev !== state.renderedRev) renderSong();
+      if (!song || song.rev !== state.renderedRev) { renderSong(); syncScroller(); }
     }
   }
   function startDb() {
@@ -1249,6 +1275,7 @@ Em   Am9   B7   Em
   function go(view, id) {
     writeMy();
     hidePop();
+    stopScroll();
     state.view = view;
     state.songId = view === 'song' ? id : null;
     state.confirmDelete = false;
@@ -1264,6 +1291,7 @@ Em   Am9   B7   Em
     if (view === state.view && id === state.songId) return;
     writeMy();
     hidePop();
+    stopScroll();
     state.view = view;
     state.songId = id;
     state.confirmDelete = false;
@@ -1278,6 +1306,8 @@ Em   Am9   B7   Em
     if (state.view === 'songs') renderLibrary();
     else if (state.view === 'add') renderAdd();
     else renderSong();
+    syncScroller();
+    keepAwake(state.view === 'song');
   }
 
   // ---------- the song list ----------
@@ -1291,6 +1321,7 @@ Em   Am9   B7   Em
     const all = Array.from(state.songs, e => ({ id: e[0], s: e[1] }));
     $('#songs-count').textContent = state.status === 'ready' && all.length ? plural(all.length, 'song') : '';
     $('#q').hidden = all.length < 4;
+    renderVaultBar();
     if (state.status === 'loading') { list.append(h('p', { class: 'cap' }, 'Opening your songbook…')); return; }
     if (state.status === 'slow') { list.append(h('p', { class: 'cap' }, 'Your saved songs are not reachable yet. Still trying.')); return; }
     if (state.status === 'error') { list.append(h('p', { class: 'cap' }, 'Your saved songs could not be loaded in this view.')); return; }
@@ -1423,6 +1454,7 @@ Em   Am9   B7   Em
       rev: existing ? (existing.rev || 0) + 1 : 1, createdAt: existing ? existing.createdAt || now : now, updatedAt: now
     };
     song.my = existing && existing.my ? existing.my : E.defaultMy(song);
+    if (existing && existing.vaultPath) { song.vaultPath = existing.vaultPath; song.vaultRev = existing.vaultRev || 0; }
     const id = state.editId || uniqueId(song.title, song.artist);
     const btn = $('#save');
     btn.disabled = true;
@@ -1433,6 +1465,9 @@ Em   Am9   B7   Em
       resetAddForm();
       state.myFor = null;
       go('song', id);
+      if (vault.state === 'ready' && !song.example) {
+        saveOneToVault(id, false, true).then(ok => { if (ok) toast(existing ? 'Changes saved here and in your vault' : 'Saved to your songbook and your vault'); });
+      }
     }, e => {
       if (existing) state.songs.set(id, existing); else state.songs.delete(id);
       toast(writeErrorText(e));
@@ -1648,9 +1683,19 @@ Em   Am9   B7   Em
         h('button', { class: 'btn ghost', type: 'button', onclick: () => { state.confirmDelete = false; renderActions(); } }, 'Keep it')));
       return;
     }
+    if (state.vaultAsk && state.vaultAsk.id === id) {
+      box.append(h('p', null, 'Obsidian did not write the note. One may already be at ' + E.vaultPath(song) + '.' + (state.vaultAsk.msg ? ' It said: ' + state.vaultAsk.msg : '')),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn secondary', type: 'button', onclick: () => saveOneToVault(id, true) }, 'Replace that note'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: () => { state.vaultAsk = null; renderActions(); } }, 'Leave it')));
+      return;
+    }
     const out = h('textarea', { id: 'md-out', readonly: true, hidden: true, 'aria-label': 'Note text to copy' });
     box.append(h('div', { class: 'row' },
       h('button', { class: 'btn secondary', type: 'button', onclick: () => openEdit(id) }, 'Edit'),
+      vault.state === 'ready' && !song.example ? (needsVault(song)
+        ? h('button', { class: 'btn secondary', type: 'button', onclick: () => saveOneToVault(id, false) }, 'Save to vault')
+        : h('span', { class: 'cap' }, 'Saved in your vault')) : null,
       h('button', { class: 'btn secondary', type: 'button', onclick: () => {
         const md = E.toMarkdown(song);
         const fallback = () => { out.hidden = false; out.value = md; out.focus(); out.select(); toast('Copy the note from the box below.'); };
@@ -1663,6 +1708,158 @@ Em   Am9   B7   Em
       } }, 'Save .md file') : null,
       h('button', { class: 'btn ghost danger', type: 'button', onclick: () => { state.confirmDelete = true; renderActions(); } }, 'Delete')), out);
   }
+  // ---------- saving notes into the Obsidian vault ----------
+  // Every write here follows a click, because the desktop app may ask the viewer to confirm it.
+  function needsVault(song) { return !song.example && (song.vaultRev !== song.rev || song.vaultPath !== E.vaultPath(song)); }
+  function pendingVault() { return Array.from(state.songs, e => ({ id: e[0], s: e[1] })).filter(x => needsVault(x.s)); }
+  function vaultErrorText(e) {
+    const c = e && e.code;
+    if (c === 'server_not_connected' || c === 'capability_disabled' || c === 'capability_removed') return 'Obsidian is not reachable from here. Open this page in the Claude desktop app on your computer, with Obsidian running.';
+    if (c === 'cancelled') return 'Not saved to the vault. The request was declined.';
+    if (c === 'not_in_manifest' || c === 'not_granted' || c === 'approval_required' || c === 'consent_required' || c === 'blocked_by_policy') return 'Not saved to the vault. This page is not allowed to use Obsidian yet. Allow it when asked, then try again.';
+    if (c === 'tool_error') return 'Obsidian refused the note' + (e.message ? ': ' + String(e.message).slice(0, 160) : '.');
+    return 'Obsidian did not answer, so the note may or may not have been written. Check the vault before trying again.';
+  }
+  function writeNote(id, replace) {
+    const song = state.songs.get(id);
+    if (!song || !vault.mcp) return Promise.reject({ code: 'server_not_connected' });
+    const path = E.vaultPath(song);
+    const input = { path: path, content: E.toMarkdown(song) };
+    // A path this app has not written before is created only if nothing is there, so an existing note is never overwritten silently.
+    if (!replace && song.vaultPath !== path) input.ifNoneMatch = '*';
+    return vault.mcp.callTool(VAULT_SERVER, VAULT_TOOL, input, { cache: false }).then(() => {
+      const mark = { vaultRev: song.rev, vaultPath: path };
+      const now = state.songs.get(id);
+      if (now) Object.assign(now, mark);
+      if (db) return chain(id, () => db.collection('songs').doc(id).update(mark)).catch(() => {});
+      persistLocal();
+    });
+  }
+  function refreshVault() {
+    if (state.view === 'songs') renderVaultBar();
+    else if (state.view === 'song') renderActions();
+  }
+  function saveOneToVault(id, replace, quiet) {
+    return writeNote(id, replace).then(() => {
+      state.vaultAsk = null;
+      if (!quiet) toast('Saved to your vault');
+      refreshVault();
+      return true;
+    }, e => {
+      if (e && e.code === 'server_not_connected') vault.state = 'absent';
+      if (e && e.code === 'tool_error' && !replace) state.vaultAsk = { id: id, msg: e.message ? String(e.message).slice(0, 160) : '' };
+      else toast(vaultErrorText(e));
+      refreshVault();
+      return false;
+    });
+  }
+  function saveAllToVault() {
+    const list = pendingVault(), total = list.length, skipped = [];
+    let done = 0;
+    vault.note = '';
+    const finish = extra => {
+      vault.busy = '';
+      vault.note = (done ? plural(done, 'song') + ' saved to the vault. ' : '')
+        + (skipped.length ? 'Left alone because a note with that name may already be there: ' + skipped.join(', ') + '. Open the song to replace it. ' : '') + (extra || '');
+      renderVaultBar();
+    };
+    const next = () => {
+      const x = list.shift();
+      if (!x) { finish(''); return; }
+      vault.busy = 'Saving ' + (done + skipped.length + 1) + ' of ' + total + ' to the vault…';
+      renderVaultBar();
+      writeNote(x.id, false).then(() => { done++; next(); }, e => {
+        if (e && e.code === 'tool_error') { skipped.push(x.s.title || 'Untitled'); next(); return; }
+        if (e && e.code === 'server_not_connected') vault.state = 'absent';
+        finish(vaultErrorText(e));
+      });
+    };
+    next();
+  }
+  function renderVaultBar() {
+    const bar = $('#vault-bar');
+    bar.textContent = '';
+    const real = Array.from(state.songs.values()).filter(s => !s.example).length;
+    const waiting = pendingVault().length;
+    if (state.status !== 'ready' || !real || vault.state === 'checking') { bar.hidden = true; return; }
+    if (vault.busy) { bar.hidden = false; bar.append(vault.busy); return; }
+    const count = plural(waiting, 'song') + (waiting === 1 ? ' is' : ' are') + ' not in your Obsidian vault yet.';
+    if (vault.state === 'ready') {
+      if (waiting) bar.append(count, h('button', { class: 'btn secondary', type: 'button', onclick: saveAllToVault }, waiting === 1 ? 'Save it to the vault' : 'Save them to the vault'));
+      else bar.append(real === 1 ? 'Your song is saved in your Obsidian vault.' : 'All ' + real + ' songs are saved in your Obsidian vault.');
+    } else if (waiting) bar.append(count + ' Saving to the vault works when this page is open in the Claude desktop app on your computer, with Obsidian running.');
+    if (vault.note) bar.append(h('span', null, vault.note));
+    bar.hidden = !bar.childNodes.length;
+  }
+
+  // ---------- autoscroll and keeping the screen on ----------
+  const scroll = { on: false, raf: 0, last: 0, pos: 0, level: 3 };
+  function scrollRate() { return 2 + scroll.level * 2.5; }   // pixels a second
+  // A first guess that takes a little over three minutes to cross the sheet.
+  function suggestLevel() {
+    const sheet = $('#sheet');
+    const rate = sheet ? Math.max(0, sheet.offsetHeight - window.innerHeight * 0.5) / 200 : 0;
+    return Math.max(1, Math.min(10, Math.round((rate - 2) / 2.5)));
+  }
+  function syncScroller() {
+    const song = state.view === 'song' ? state.songs.get(state.songId) : null;
+    $('#scroller').hidden = !song;
+    if (!song) return;
+    if (!scroll.on) scroll.level = (state.my && state.my.scroll) || suggestLevel();
+    $('#sc-level').textContent = scroll.level;
+    $('#sc-play').textContent = scroll.on ? 'Pause' : 'Scroll';
+    $('#sc-play').setAttribute('aria-pressed', String(scroll.on));
+  }
+  function setScrollLevel(d) {
+    scroll.level = Math.max(1, Math.min(10, scroll.level + d));
+    if (state.my) { state.my.scroll = scroll.level; putMy(state.songId, state.my); }
+    $('#sc-level').textContent = scroll.level;
+  }
+  function scrollTick(t) {
+    if (!scroll.on) return;
+    const dt = Math.min(0.1, (t - scroll.last) / 1000);
+    scroll.last = t;
+    if (Math.abs(window.scrollY - scroll.pos) > 2) scroll.pos = window.scrollY;   // the viewer moved the page by hand
+    scroll.pos += scrollRate() * dt;
+    window.scrollTo(0, scroll.pos);
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 1) { stopScroll(); return; }
+    scroll.raf = requestAnimationFrame(scrollTick);
+  }
+  function startScroll() {
+    if (scroll.on || state.view !== 'song') return;
+    const sheet = $('#sheet');
+    if (sheet && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 1) {
+      window.scrollTo(0, Math.max(0, sheet.getBoundingClientRect().top + window.scrollY - 12));
+    }
+    scroll.on = true;
+    scroll.pos = window.scrollY;
+    scroll.last = performance.now();
+    scroll.raf = requestAnimationFrame(scrollTick);
+    keepAwake(true);
+    syncScroller();
+  }
+  function stopScroll() {
+    if (!scroll.on) return;
+    scroll.on = false;
+    cancelAnimationFrame(scroll.raf);
+    syncScroller();
+  }
+  let wake = null;
+  function keepAwake(on) {
+    if (!on) {
+      if (wake) { try { wake.release(); } catch (e) {} wake = null; }
+      return;
+    }
+    if (wake || !navigator.wakeLock || document.visibilityState !== 'visible') return;
+    try {
+      navigator.wakeLock.request('screen').then(w => {
+        wake = w;
+        w.addEventListener('release', () => { if (wake === w) wake = null; });
+        if (state.view !== 'song') keepAwake(false);
+      }, () => {});
+    } catch (e) {}
+  }
+
   // ---------- chord charts and scales ----------
   function sv(tag, attrs) {
     const el = document.createElementNS(SVGNS, tag);
@@ -1875,6 +2072,21 @@ Em   Am9   B7   Em
   document.addEventListener('click', e => { if (pop.pinned && !pop.el.contains(e.target)) hidePop(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop.target) hidePop(); });
   try { state.showCharts = localStorage.getItem(LS_CHARTS) === '1'; state.showScales = localStorage.getItem(LS_SCALES) === '1'; } catch (e) {}
+  $('#sc-play').addEventListener('click', () => { if (scroll.on) stopScroll(); else startScroll(); });
+  $('#sc-slower').addEventListener('click', () => setScrollLevel(-1));
+  $('#sc-faster').addEventListener('click', () => setScrollLevel(1));
+  document.addEventListener('keydown', e => {
+    if (e.key !== ' ' || state.view !== 'song' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target, tag = t && t.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'A') return;
+    e.preventDefault();
+    if (scroll.on) stopScroll(); else startScroll();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') stopScroll();
+    else if (state.view === 'song') keepAwake(true);
+  });
+  $('#view-song').addEventListener('click', () => keepAwake(true));
   window.addEventListener('hashchange', applyHash);
   window.addEventListener('pagehide', writeMy);
 
@@ -1885,6 +2097,16 @@ Em   Am9   B7   Em
   if (c && typeof c.use === 'function') {
     c.use('downloads').then(d => { dl = d || null; if (dl && state.view === 'song') renderActions(); }, () => {});
     c.use('db').then(d => { db = d || null; if (db) startDb(); else startLocal(); }, () => startLocal());
-  } else startLocal();
+    const noVault = () => { vault.state = 'absent'; refreshVault(); };
+    c.use('mcp').then(m => {
+      vault.mcp = m || null;
+      if (!m) { noVault(); return; }
+      m.listTools(VAULT_SERVER).then(r => {
+        const s = ((r && r.servers) || []).find(x => x.server === VAULT_SERVER);
+        vault.state = s && (s.tools || []).some(t => t.name === VAULT_TOOL) ? 'ready' : 'absent';
+        refreshVault();
+      }, noVault);
+    }, noVault);
+  } else { vault.state = 'absent'; startLocal(); }
 })();
 </script>
