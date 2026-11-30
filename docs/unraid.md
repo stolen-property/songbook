@@ -117,9 +117,12 @@ keeps running the old image. Songs and play settings are outside the container a
 
 Over plain `http://` the songbook works, with three things switched off by the browser: the offline copy,
 "Add to Home Screen" as an app, and keeping the screen awake while a song scrolls. All three need HTTPS.
-Put the songbook behind
-Nginx Proxy Manager with a certificate, limited to the home network and WireGuard. Opened that way once, the
-page keeps a copy of itself and the last song list, and opens without a connection. Changes still need the server.
+Put the songbook behind Nginx Proxy Manager: a proxy host to `SERVER:8085` with a Let's Encrypt certificate,
+Force SSL, and an access list that allows only your own networks. The songbook has no sign-in, so the access
+list is what keeps it private. Afterwards check from outside your network that the name is refused (403).
+
+Opened over HTTPS once, the page keeps a copy of itself and the last song list, and opens without a connection.
+Changes still need the server.
 
 ## No sign-in
 
