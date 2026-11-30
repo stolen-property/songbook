@@ -18,7 +18,7 @@ In the Unraid terminal:
 
 ```
 mkdir -p /mnt/user/appdata/songbook && cd /mnt/user/appdata/songbook
-git clone https://github.com/stolen-property/songbook.git source     # asks for a GitHub user and token, the repo is private
+git clone https://github.com/stolen-property/songbook.git source
 bash source/unraid/install.sh
 ```
 
@@ -39,9 +39,11 @@ docker run -d --name songbook --restart unless-stopped --user 99:100 -p 8085:808
 
 `git` and `docker` are part of stock Unraid.
 
-### Private repository: a deploy key instead of a token
+### If the repository is private: a deploy key instead of a token
 
-A deploy key is an SSH key that can read this one repository and nothing else, so no token is typed or stored.
+A public repository clones with the command above and nothing else. For a private one, a deploy key is an SSH key
+that can read this one repository and nothing else, so no token is typed or stored. A server set up this way keeps
+working if the repository is made public later.
 Make the key on the server (it lands on the flash drive, because `/root/.ssh` points to `/boot/config/ssh/root`):
 
 ```
@@ -63,7 +65,7 @@ bash source/unraid/install.sh 2>&1 | tee install.log
 The second-to-last line makes later `git pull`s in that folder use the same key. To take the access away, delete
 the deploy key on GitHub.
 
-Without a key or token: download the repository as a ZIP from GitHub in a browser, unpack it to
+Without a key, for a private repository: download it as a ZIP from GitHub in a browser, unpack it to
 `/mnt/user/appdata/songbook/source`, and run the install script from there.
 
 ### In the Docker tab

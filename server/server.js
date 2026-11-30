@@ -23,23 +23,10 @@ const PAGE = fs.readFileSync(path.join(APP, 'songbook.html'), 'utf8');
 const E = new Function(PAGE.split('/*ENGINE-START*/')[1].split('/*ENGINE-END*/')[0] + '\nreturn Engine;')();
 
 // ---- the page, wrapped as a full document ----
-function shell() {
-  const title = (/<title>([^<]*)<\/title>/.exec(PAGE) || [])[1] || 'Songbook';
-  const fonts = (/<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com[^>]*>/.exec(PAGE) || [''])[0];
-  const body = PAGE.replace(/<title>[^<]*<\/title>/, '').replace(fonts, '');
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-    + '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'
-    + '<title>' + title + '</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon.svg" type="image/svg+xml">'
-    + '<meta name="theme-color" content="#1D4ED8">' + fonts
-    + '<style>:root{color-scheme:light;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}'
-    + 'body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>'
-    + '<script>window.SONGBOOK_API="api";</script></head><body>' + body
-    + '<script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(function(){});</script></body></html>';
-}
-const STATIC = {
-  '/chords.js': 'text/javascript', '/pdf.min.js': 'text/javascript', '/pdf.worker.min.js': 'text/javascript',
-  '/sw.js': 'text/javascript', '/manifest.webmanifest': 'application/manifest+json', '/icon.svg': 'image/svg+xml'
-};
+const { shell: wrap, FILES } = require('./shell');
+const shell = () => wrap(PAGE, { boot: 'window.SONGBOOK_API="api";' });
+const STATIC = {};
+Object.keys(FILES).forEach(name => { STATIC['/' + name] = FILES[name]; });
 
 // ---- play settings: key, capo, notes and favorites per note, kept outside the vault ----
 const STATE_FILE = path.join(CONFIG, 'state.json');

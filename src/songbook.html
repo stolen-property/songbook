@@ -215,6 +215,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 .nk-num{fill:var(--muted);font:10px var(--font-mono);text-anchor:middle}
 
 .vault{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:-4px 0 16px;font-size:13px;color:var(--muted)}
+#device-bar{margin:28px 0 0;padding-top:14px;border-top:1px solid var(--line)}
+#device-bar .say{flex:1 1 240px;min-width:0}
+@media (max-width:560px){#device-bar .say{flex-basis:100%}}
 .vault .btn{min-height:34px;padding:6px 12px;font-size:13px}
 #scroller{position:fixed;z-index:15;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:4px;padding:5px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 6px 20px rgba(0,0,0,.18)}
 #scroller button{min-width:40px;height:40px;padding:0 10px;border:0;border-radius:10px;background:var(--sunk);color:var(--ink);font-size:18px;line-height:1;cursor:pointer}
@@ -262,6 +265,8 @@ button,input,select,textarea{font:inherit;color:inherit}
       </div>
       <div class="vault" id="vault-bar" hidden></div>
       <div id="songs-list"><p class="cap">Opening your songbook…</p></div>
+      <div class="vault" id="device-bar" hidden></div>
+      <input type="file" id="restore-file" accept=".zip,.md,.txt,application/zip,text/markdown,text/plain" multiple hidden>
     </section>
 
     <section id="view-add" aria-labelledby="add-h" hidden>
@@ -1185,11 +1190,60 @@ const Engine = (() => {
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '');
   }
 
+  // ---------- backups: the library as a folder of notes plus one settings file ----------
+  const SETTINGS_FILE = 'songbook-settings.json';
+  // A song read back from one of its notes. The folder above the note stands in for a missing artist.
+  function songFromNote(text, path) {
+    const parts = String(path || '').split('/'), name = parts[parts.length - 1] || '';
+    const folder = parts.length > 1 ? parts[parts.length - 2] : '';
+    const c = clean(text, { filename: name });
+    return {
+      title: c.meta.title || name.replace(/\.(md|txt)$/i, ''),
+      artist: c.meta.artist || (folder && folder !== 'Unknown artist' && folder !== 'Guitar Chords' ? folder : ''),
+      key: c.meta.key || '', capo: c.meta.capo || 0, tuning: c.meta.tuning || 'standard', tuningText: c.meta.tuningText || '',
+      bpm: c.meta.bpm || null, pasteShift: c.meta.pasteShift || 0, body: c.body, shapes: c.shapes
+    };
+  }
+  // entries: [[id, song]]. Example songs are left out. Returns [{ path, text }], the settings file last.
+  function backupOf(entries, now) {
+    const files = [], used = {}, settings = { app: 'songbook', version: 1, exportedAt: now || 0, songs: {} };
+    entries.forEach(e => {
+      const song = e[1];
+      if (!song || song.example) return;
+      const first = vaultPath(song);
+      let p = first, n = 2;
+      while (used[p.toLowerCase()]) p = first.replace(/\.md$/, ' (' + n++ + ').md');
+      used[p.toLowerCase()] = true;
+      files.push({ path: p, text: toMarkdown(song) });
+      settings.songs[p] = { my: song.my || null, fav: !!song.fav, createdAt: song.createdAt || null, updatedAt: song.updatedAt || null, myAt: song.myAt || null };
+    });
+    files.push({ path: SETTINGS_FILE, text: JSON.stringify(settings, null, 1) });
+    return files;
+  }
+  // files: [{ path, text }] from a backup, or loose notes. Returns [{ path, song, my, fav, createdAt, updatedAt, myAt }].
+  function restoreOf(files) {
+    let saved = {};
+    const notes = [];
+    files.forEach(f => {
+      const path = String(f.path || '').replace(/\\/g, '/'), base = path.split('/').pop();
+      if (base === SETTINGS_FILE) { try { const j = JSON.parse(f.text); if (j && j.songs && typeof j.songs === 'object') saved = j.songs; } catch (e) { /* notes still restore */ } }
+      else if (/\.(md|txt)$/i.test(base) && base[0] !== '.' && base[0] !== '_' && path.indexOf('__MACOSX/') < 0) notes.push({ path: path, text: String(f.text || '') });
+    });
+    const keys = Object.keys(saved);
+    // A backup that was unpacked and zipped again often gains or loses a folder at the top.
+    const settingsFor = path => saved[path] || saved[keys.find(k => path.slice(-k.length - 1) === '/' + k || k.slice(-path.length - 1) === '/' + path)] || {};
+    return notes.map(f => {
+      const st = settingsFor(f.path);
+      return { path: f.path, song: songFromNote(f.text, f.path), my: st.my && typeof st.my === 'object' ? st.my : null, fav: !!st.fav,
+        createdAt: st.createdAt || null, updatedAt: st.updatedAt || null, myAt: st.myAt || null };
+    }).filter(x => x.song.body && x.song.body.trim());
+  }
+
   return { mod, parseKey, keyName, shiftKey, spell, transposeChord, classify, render, collectChords, guessKey, clean,
     difficulty, sourceOffset, defaultMy, hasSpecialVoicings, playOptions, originalShapesOption, voicings,
     toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, TUNING_NOTES,
     chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord,
-    segmentPair, chordOutline, layoutText };
+    segmentPair, chordOutline, layoutText, songFromNote, backupOf, restoreOf, SETTINGS_FILE };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
 /*ENGINE-END*/
@@ -1272,6 +1326,70 @@ Em   Am9   B7   Em
   let db = null, dl = null;
   // Set by the self-hosted server. When present, songs are notes in the vault, reached through its API.
   const API = typeof window.SONGBOOK_API === 'string' ? window.SONGBOOK_API : null;
+  // Set by the static build. There is no server at all: songs are kept on this device, in the browser's own database.
+  const STANDALONE = window.SONGBOOK_STANDALONE === true;
+  let dev = null;
+  function openDevice() {
+    return new Promise((resolve, reject) => {
+      let req;
+      try { req = indexedDB.open('songbook', 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains('songs')) d.createObjectStore('songs');
+        if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+      };
+      req.onerror = () => reject(req.error);
+      req.onblocked = () => reject(new Error('blocked'));
+      req.onsuccess = () => {
+        const d = req.result;
+        const run = (store, mode, work) => new Promise((ok, bad) => {
+          const tx = d.transaction(store, mode);
+          let out;
+          tx.oncomplete = () => ok(out);
+          tx.onerror = tx.onabort = () => bad(tx.error || new Error('not saved'));
+          out = work(tx.objectStore(store));
+        });
+        resolve({
+          all: () => { let k, v; return run('songs', 'readonly', s => { k = s.getAllKeys(); v = s.getAll(); }).then(() => k.result.map((id, i) => [id, v.result[i]])); },
+          put: (id, song) => run('songs', 'readwrite', s => { s.put(song, id); }),
+          putMany: rows => run('songs', 'readwrite', s => { rows.forEach(r => s.put(r[1], r[0])); }),
+          del: id => run('songs', 'readwrite', s => { s.delete(id); }),
+          meta: key => { let r; return run('meta', 'readonly', s => { r = s.get(key); }).then(() => r.result); },
+          setMeta: (key, value) => run('meta', 'readwrite', s => { s.put(value, key); })
+        });
+      };
+    });
+  }
+  function startDevice() {
+    openDevice().then(d => d.all().then(rows => {
+      rows.forEach(r => state.songs.set(r[0], r[1]));
+      dev = d;
+      state.mode = 'device';
+      // The first time, two public-domain songs are put in so the page is not empty.
+      return d.meta('seeded').then(seeded => {
+        const seeds = window.SONGBOOK_SEEDS;
+        if (seeded || rows.length || !seeds || typeof seeds !== 'object') return;
+        const now = Date.now();
+        const add = Object.keys(seeds).map(id => [id, Object.assign({}, seeds[id], { example: true, rev: 1, createdAt: now, updatedAt: now })]);
+        add.forEach(r => { if (!r[1].my) r[1].my = E.defaultMy(r[1]); state.songs.set(r[0], r[1]); });
+        return d.putMany(add).then(() => d.setMeta('seeded', now));
+      }).catch(() => {});
+    })).then(() => {
+      state.status = 'ready';
+      showNotice();
+      onSongsChanged();
+      loadZip().catch(() => {});   // ready before the first Back up click, so the click itself can hand over the file
+    }, () => startLocal());
+  }
+  let askedToKeep = false;
+  function devPut(id, song) {
+    return chain(id, () => dev.put(id, song)).then(() => {
+      if (askedToKeep) return;
+      askedToKeep = true;
+      // Asks the browser not to clear this site's storage when the device runs short of space.
+      try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) {}
+    });
+  }
   function api(method, url, body) {
     return fetch(API + url, { method: method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
       .then(r => r.json().catch(() => ({})).then(j => {
@@ -1348,12 +1466,14 @@ Em   Am9   B7   Em
       return { id: j.id };
     });
     if (db) return chain(id, () => db.collection('songs').doc(id).set(song));
+    if (dev) return devPut(id, song);
     persistLocal();
     return Promise.resolve();
   }
   function removeSong(id) {
     if (API) return api('DELETE', '/songs/' + encodeURIComponent(id)).then(() => { state.songs.delete(id); });
     if (db) return chain(id, () => db.collection('songs').doc(id).delete());
+    if (dev) return chain(id, () => dev.del(id)).then(() => { state.songs.delete(id); });
     state.songs.delete(id);
     persistLocal();
     return Promise.resolve();
@@ -1370,6 +1490,7 @@ Em   Am9   B7   Em
     song.my = p.my;
     if (API) api('PATCH', '/songs/' + encodeURIComponent(p.id) + '/state', { my: p.my }).catch(e => toast(writeErrorText(e)));
     else if (db) chain(p.id, () => db.collection('songs').doc(p.id).update({ my: p.my })).catch(e => toast(writeErrorText(e)));
+    else if (dev) { song.myAt = Date.now(); devPut(p.id, song).catch(e => toast(writeErrorText(e))); }
     else persistLocal();
   }
   function putMy(id, my) {
@@ -1386,6 +1507,8 @@ Em   Am9   B7   Em
     if (c === 'disk_full') return 'The server is out of disk space.';
     if (c === 'invalid_argument') return 'That could not be saved. You may only have view access to this songbook.';
     if (c === 'quota_exceeded') return 'The songbook is full. Delete a song to make room.';
+    if (e && e.name === 'QuotaExceededError') return 'This device is out of room for the songbook. Back up your songs, then free some space.';
+    if (dev) return 'That could not be saved on this device. Try again.';
     return 'Could not save. Check your connection and try again.';
   }
   function showNotice() {
@@ -1489,6 +1612,7 @@ Em   Am9   B7   Em
     $('#songs-count').textContent = state.status === 'ready' && all.length ? plural(all.length, 'song') : '';
     $('#q').hidden = all.length < 4;
     renderVaultBar();
+    renderDeviceBar();
     if (state.status === 'loading') { list.append(h('p', { class: 'cap' }, 'Opening your songbook…')); return; }
     if (state.status === 'slow') { list.append(h('p', { class: 'cap' }, 'Your saved songs are not reachable yet. Still trying.')); return; }
     if (state.status === 'error') { list.append(h('p', { class: 'cap' }, API ? 'The songbook server did not answer. Check that its container is running, then reload.' : 'Your saved songs could not be loaded in this view.')); return; }
@@ -2018,6 +2142,134 @@ Em   Am9   B7   Em
       } }, 'Save .md file') : null,
       h('button', { class: 'btn ghost danger', type: 'button', onclick: () => { state.confirmDelete = true; renderActions(); } }, 'Delete')), out);
   }
+  // ---------- on this device: back up and restore (standalone build) ----------
+  const LS_BACKUP = 'songbook.backupAt';
+  let zipReady = null, devBusy = '';
+  function loadZip() {
+    if (!zipReady) zipReady = new Promise((resolve, reject) => {
+      if (window.fflate) { resolve(window.fflate); return; }
+      const s = document.createElement('script');
+      s.src = 'fflate.min.js';
+      s.onload = () => { if (window.fflate) resolve(window.fflate); else { zipReady = null; reject(new Error('zip library missing')); } };
+      s.onerror = () => { zipReady = null; reject(new Error('zip library did not load')); };
+      document.head.append(s);
+    });
+    return zipReady;
+  }
+  // Hands a file to the person: the share sheet inside an installed iPhone app, a normal download everywhere else.
+  function saveFile(name, data, type) {
+    const blob = data instanceof Blob ? data : new Blob([data], { type: type || 'application/octet-stream' });
+    try {
+      const file = new File([blob], name, { type: blob.type });
+      if (navigator.standalone === true && navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file] });
+    } catch (e) { /* fall through to a download */ }
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return Promise.resolve();
+  }
+  const ownSongs = () => Array.from(state.songs).filter(e => e[1] && !e[1].example);
+  function agoText(t) {
+    const days = Math.floor((Date.now() - t) / 86400000);
+    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago';
+  }
+  function renderDeviceBar() {
+    const bar = $('#device-bar');
+    if (!bar) return;
+    bar.hidden = !dev || state.status !== 'ready';
+    if (bar.hidden) return;
+    bar.textContent = '';
+    const own = ownSongs();
+    let at = 0;
+    try { at = parseInt(localStorage.getItem(LS_BACKUP), 10) || 0; } catch (e) {}
+    const changed = own.some(e => Math.max(e[1].updatedAt || 0, e[1].myAt || 0) > at);
+    const status = !own.length ? '' : !at ? ' No backup yet.' : changed ? ' Last backup ' + agoText(at) + ', and songs have changed since.' : ' Backed up ' + agoText(at) + '.';
+    bar.append(h('span', { class: 'say' }, 'Your songs are kept on this device only.' + status),
+      h('button', { class: 'btn secondary', type: 'button', id: 'backup', disabled: !own.length || !!devBusy, onclick: backUp }, devBusy === 'backup' ? 'Backing up…' : 'Back up'),
+      h('button', { class: 'btn ghost', type: 'button', id: 'restore', disabled: !!devBusy, onclick: () => $('#restore-file').click() }, devBusy === 'restore' ? 'Restoring…' : 'Restore or import'));
+  }
+  function backUp() {
+    if (devBusy) return;
+    writeMy();
+    devBusy = 'backup';
+    renderDeviceBar();
+    const now = new Date(), two = n => String(n).padStart(2, '0');
+    const name = 'songbook-backup-' + now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) + '.zip';
+    loadZip().then(z => {
+      const tree = {};
+      E.backupOf(ownSongs(), now.getTime()).forEach(f => { tree[f.path] = z.strToU8(f.text); });
+      return saveFile(name, z.zipSync(tree, { level: 6 }), 'application/zip');
+    }).then(() => {
+      try { localStorage.setItem(LS_BACKUP, String(now.getTime())); } catch (e) {}
+      toast('Backup made: ' + name + '. Keep it somewhere other than this device.');
+    }, e => { if (!e || e.name !== 'AbortError') toast('The backup could not be made. Try again.'); })
+      .then(() => { devBusy = ''; renderDeviceBar(); });
+  }
+  function readBackupFiles(list) {
+    return Promise.all(Array.from(list).map(f => {
+      if (!/\.zip$/i.test(f.name)) return f.text().then(text => [{ path: f.name, text: text }]);
+      return Promise.all([loadZip(), f.arrayBuffer()]).then(r => {
+        const z = r[0], tree = z.unzipSync(new Uint8Array(r[1]));
+        return Object.keys(tree).filter(k => k.slice(-1) !== '/' && /\.(md|txt|json)$/i.test(k)).map(k => ({ path: k, text: z.strFromU8(tree[k]) }));
+      });
+    })).then(groups => [].concat.apply([], groups));
+  }
+  // Adds songs that are not here yet and updates ones the backup has a newer copy of. Nothing is deleted.
+  function restoreFrom(list) {
+    if (devBusy || !dev || !list || !list.length) return;
+    writeMy();
+    devBusy = 'restore';
+    renderDeviceBar();
+    readBackupFiles(list).then(files => {
+      const items = E.restoreOf(files), rows = [], now = Date.now();
+      let added = 0, updated = 0, same = 0, kept = 0;
+      const byName = new Map();
+      state.songs.forEach((s, id) => { if (!s.example) byName.set(E.slug((s.title || '') + ' ' + (s.artist || '')), id); });
+      items.forEach(it => {
+        const name = E.slug((it.song.title || '') + ' ' + (it.song.artist || ''));
+        const id = byName.get(name), old = id ? state.songs.get(id) : null;
+        if (!old) {
+          const song = Object.assign({}, it.song, { rev: 1, createdAt: it.createdAt || now, updatedAt: it.updatedAt || now });
+          song.my = it.my || E.defaultMy(song);
+          if (it.fav) song.fav = true;
+          if (it.myAt) song.myAt = it.myAt;
+          const newId = uniqueId(song.title, song.artist);
+          state.songs.set(newId, song);
+          byName.set(name, newId);
+          rows.push([newId, song]);
+          added++;
+          return;
+        }
+        const noteSame = E.toMarkdown(old) === E.toMarkdown(Object.assign({}, old, it.song));
+        const mineSame = !it.my || JSON.stringify(it.my) === JSON.stringify(old.my || null);
+        if (noteSame && mineSame && (!it.fav || old.fav)) { same++; return; }
+        const noteNewer = !noteSame && !(old.updatedAt && it.updatedAt && old.updatedAt > it.updatedAt);
+        const mineNewer = !mineSame && !(old.myAt && (!it.myAt || old.myAt > it.myAt));
+        if (!noteNewer && !mineNewer && (!it.fav || old.fav)) { kept++; return; }
+        const song = Object.assign({}, old, noteNewer ? it.song : {});
+        if (noteNewer) { song.rev = (old.rev || 0) + 1; song.updatedAt = it.updatedAt || now; }
+        if (mineNewer) { song.my = it.my; song.myAt = it.myAt || now; }
+        if (it.fav) song.fav = true;
+        state.songs.set(id, song);
+        rows.push([id, song]);
+        updated++;
+      });
+      if (!items.length) { toast('No songs were found in that file.'); return null; }
+      return dev.putMany(rows).then(() => {
+        const parts = [];
+        if (added) parts.push(plural(added, 'song') + ' added');
+        if (updated) parts.push(updated + ' updated');
+        if (same) parts.push(same + ' already here');
+        if (kept) parts.push(kept + ' left alone because this device has a newer copy');
+        toast(parts.join(', ') + '.');
+      });
+    }).catch(e => toast(e && e.name === 'QuotaExceededError' ? writeErrorText(e) : 'That file could not be read as a songbook backup.'))
+      .then(() => { devBusy = ''; state.renderedRev = null; onSongsChanged(); if (state.view !== 'songs') renderDeviceBar(); });
+  }
+
   // ---------- saving notes into the Obsidian vault ----------
   // Every write here follows a click, because the desktop app may ask the viewer to confirm it.
   function needsVault(song) { return !song.example && (song.vaultRev !== song.rev || song.vaultPath !== E.vaultPath(song)); }
@@ -2165,6 +2417,7 @@ Em   Am9   B7   Em
     renderFav();
     if (API) api('PATCH', '/songs/' + encodeURIComponent(id) + '/state', { fav: song.fav }).catch(e => toast(writeErrorText(e)));
     else if (db) chain(id, () => db.collection('songs').doc(id).update({ fav: song.fav })).catch(e => toast(writeErrorText(e)));
+    else if (dev) { song.myAt = Date.now(); devPut(id, song).catch(e => toast(writeErrorText(e))); }
     else persistLocal();
   }
 
@@ -2530,10 +2783,15 @@ Em   Am9   B7   Em
   window.addEventListener('pagehide', writeMy);
 
   try { const f = parseInt(localStorage.getItem(LS_FS), 10); if (f >= 10 && f <= 26) state.fs = f; } catch (e) {}
+  $('#restore-file').addEventListener('change', e => { const files = Array.from(e.target.files || []); e.target.value = ''; restoreFrom(files); });
+  if (typeof window.SONGBOOK_TITLE === 'string' && window.SONGBOOK_TITLE) { document.title = window.SONGBOOK_TITLE; $('#brand').textContent = window.SONGBOOK_TITLE; }
+  // Outside Claude the page is an ordinary web page, so a note can simply be downloaded.
+  if (API || STANDALONE) dl = { save: o => saveFile(o.filename, o.data, 'text/markdown') };
   applyHash();
   render();
   const c = window.claude;
   if (API) { vault.state = 'absent'; startApi(); }
+  else if (STANDALONE) { vault.state = 'absent'; startDevice(); }
   else if (c && typeof c.use === 'function') {
     c.use('downloads').then(d => { dl = d || null; if (dl && state.view === 'song') renderActions(); }, () => {});
     c.use('db').then(d => { db = d || null; if (db) startDb(); else startLocal(); }, () => startLocal());

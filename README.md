@@ -12,13 +12,18 @@ Then change the key for your voice, set a capo, and the chords, chord charts and
 | `src/pdf.min.js`, `src/pdf.worker.min.js` | pdf.js 3.11.174, loaded only when a PDF is opened |
 | `server/server.js` | Self-hosted server: page, notes API, play settings |
 | `Dockerfile`, `docker-compose.yml`, `unraid/` | Container build and the Unraid template |
+| `server/shell.js` | Wraps the page as a whole document, for the server and the static site |
+| `tools/build-site.js` | Builds the standalone site into `dist/` |
+| `.github/workflows/pages.yml` | Tests, builds and publishes the site to GitHub Pages |
 | `tools/build-chords.js` | Rebuilds the chord library from chords-db |
 | `test/*.test.js` | Engine tests: cleaning, site clutter, header reading, charts and scales, vault paths, chord styles, wrapping and PDF layout |
-| `test/visual/*.js` | Playwright runs with a stand-in runtime: vault save, autoscroll, the two views |
+| `test/visual/*.js` | Playwright runs: the Claude-hosted page with a stand-in runtime, the server, and the standalone site end to end |
 
 Inside `src/songbook.html` the code between `/*ENGINE-START*/` and `/*ENGINE-END*/` is the engine.
 It is plain JavaScript with no browser dependencies, which is why the tests can load it in Node.
 Everything that touches storage sits behind `putSong`, `removeSong` and `putMy` in the app code.
+Behind them are four stores: the artifact's database, the server's API, the device's own database, and plain
+browser storage as the last resort.
 
 ## Running the tests
 
@@ -28,6 +33,22 @@ npm test
 
 No install is needed for the tests. `npm install` is only needed to rebuild the chord library
 or take screenshots.
+
+## Three ways it runs
+
+| | Where songs live | For |
+|---|---|---|
+| Standalone site | On each person's own device, with Back up and Restore | Friends and family. See [docs/standalone.md](docs/standalone.md) and the guide for them, [docs/family.md](docs/family.md) |
+| Self-hosted server | Notes in an Obsidian vault | A household, on its own network. See [docs/unraid.md](docs/unraid.md) |
+| Claude artifact | The page's database on claude.ai | Use inside Claude |
+
+All three are the same page. The build puts one line in front of it to say where it is running.
+
+## Standalone site
+
+`node tools/build-site.js` writes `dist/`: the page, its libraries, a service worker and the icons. There is no
+server. Songs are kept in the browser's database on the device, the whole thing works offline once opened, and
+a backup is a zip of ordinary notes. Pushing to `main` tests, builds and publishes it to GitHub Pages.
 
 ## Self-hosted on Unraid
 

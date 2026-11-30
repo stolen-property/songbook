@@ -2,7 +2,9 @@
 // The network is always tried first; the saved copy is only used when that fails.
 const SHELL = 'songbook-shell-v1', DATA = 'songbook-data-v1';
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(['./', 'chords.js', 'manifest.webmanifest', 'icon.svg'])).then(() => self.skipWaiting()));
+  // Each file is fetched on its own, so one that is missing cannot stop the rest from being kept.
+  const keep = ['./', 'chords.js', 'fflate.min.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'apple-touch-icon.png'];
+  e.waitUntil(caches.open(SHELL).then(c => Promise.all(keep.map(u => c.add(u).catch(() => {})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

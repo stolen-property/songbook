@@ -1,0 +1,82 @@
+{
+ "amazing-grace-john-newton": {
+  "title": "Amazing Grace",
+  "artist": "John Newton",
+  "key": "G",
+  "capo": 0,
+  "tuning": "standard",
+  "tuningText": "",
+  "bpm": 80,
+  "pasteShift": 0,
+  "body": "[Verse 1]\nG              G7       C         G\nAmazing grace, how sweet the sound\n                    Em       D\nThat saved a wretch like me\nG             G7         C       G\nI once was lost, but now am found\n    Em        D       G\nWas blind but now I see\n\n[Verse 2]\nG                 G7        C           G\n'Twas grace that taught my heart to fear\n                   Em       D\nAnd grace my fears relieved\nG             G7        C           G\nHow precious did that grace appear\n    Em     D       G\nThe hour I first believed\n\n[Verse 3]\nG                G7       C          G\nThrough many dangers, toils and snares\n               Em   D\nI have already come\nG                 G7          C         G\n'Tis grace hath brought me safe thus far\n    Em         D       G\nAnd grace will lead me home",
+  "shapes": []
+ },
+ "wayfaring-stranger-traditional": {
+  "title": "Wayfaring Stranger",
+  "artist": "Traditional",
+  "key": "Em",
+  "capo": 0,
+  "tuning": "standard",
+  "tuningText": "",
+  "bpm": 76,
+  "pasteShift": 0,
+  "body": "[Intro]\nEm   Am9   Em   B7\n\n[Verse 1]\nEm\nI am a poor wayfaring stranger\n     Am9                    Em\nTraveling through this world of woe\n      Em\nYet there's no sickness, toil nor danger\n        Am9        B7         Em\nIn that bright land to which I go\n\n[Chorus]\n    Cmaj7          G\nI'm going there to see my father\n    Cmaj7            B7\nI'm going there no more to roam\n    Em\nI'm only going over Jordan\n    Am9      B7      Em\nI'm only going over home\n\n[Verse 2]\nEm\nI know dark clouds will gather round me\n  Am9                      Em\nI know my way is rough and steep\n    Em\nBut golden fields lie just before me\n      Am9         B7        Em\nWhere weary eyes no more will weep\n\n[Outro]\nEm   Am9   B7   Em",
+  "shapes": [
+   {
+    "name": "Em",
+    "frets": [
+     0,
+     7,
+     9,
+     9,
+     8,
+     0
+    ]
+   },
+   {
+    "name": "Am9",
+    "frets": [
+     5,
+     7,
+     5,
+     5,
+     0,
+     0
+    ]
+   },
+   {
+    "name": "Cmaj7",
+    "frets": [
+     "x",
+     3,
+     5,
+     4,
+     0,
+     0
+    ]
+   },
+   {
+    "name": "G",
+    "frets": [
+     3,
+     2,
+     0,
+     0,
+     0,
+     3
+    ]
+   },
+   {
+    "name": "B7",
+    "frets": [
+     "x",
+     2,
+     1,
+     2,
+     0,
+     2
+    ]
+   }
+  ]
+ }
+}

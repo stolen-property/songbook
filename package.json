@@ -1,6 +1,6 @@
 {
   "name": "songbook",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "private": true,
   "description": "Guitar songbook: clean up pasted chord sheets, change key, set a capo, see chord charts and scales.",
   "scripts": {
@@ -8,7 +8,9 @@
     "screens": "node test/visual/screens.js",
     "build:chords": "node tools/build-chords.js node_modules/@tombatossals/chords-db/lib/guitar.json src/chords.json",
     "start": "node server/server.js",
-    "e2e": "node test/visual/server.js"
+    "e2e": "node test/visual/server.js",
+    "build:site": "node tools/build-site.js",
+    "e2e:site": "node test/visual/site.js"
   },
   "devDependencies": {
     "@tombatossals/chords-db": "0.5.1"

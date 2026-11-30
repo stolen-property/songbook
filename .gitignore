@@ -1,4 +1,6 @@
 node_modules/
 *.png
+!src/*.png
 src/chords.json
 test/visual/*.pdf
+dist/
