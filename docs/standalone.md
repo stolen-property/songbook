@@ -37,6 +37,9 @@ One-time setup, in the repository on GitHub:
 After that every push to `main` runs the tests, builds the site and publishes it. The workflow is
 `.github/workflows/pages.yml`, and it can also be run by hand from the **Actions** tab.
 
+A run from before step 2 was done fails with `Get Pages site failed ... Not Found`. That only means Pages was
+not turned on yet. Do the two steps, then **Actions > Test and publish > Run workflow**.
+
 The site appears at `https://<owner>.github.io/<repository>/`.
 
 ## Where things are kept on a device
