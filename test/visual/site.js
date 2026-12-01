@@ -1,6 +1,8 @@
 // End-to-end run of the standalone site, served the way GitHub Pages serves it: under a sub-path, static files only.
 // First visit, add, reload, back up, restore on a second "device", newer-copy rule, loose note import, offline, phone width.
 //   node test/visual/site.js
+// To check the published site instead of a local build (it only touches a throwaway browser profile):
+//   SITE=https://owner.github.io/songbook/ node test/visual/site.js
 'use strict';
 const { chromium } = require('playwright');
 const http = require('http');
@@ -14,8 +16,9 @@ const { FILES } = require('../../server/shell');
 const root = path.join(__dirname, '..', '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'songbook-site-'));
 const dist = path.join(tmp, 'dist');
-execFileSync(process.execPath, [path.join(root, 'tools', 'build-site.js'), dist], { stdio: 'ignore' });
-const fflate = require(path.join(dist, 'fflate.min.js'));
+const SITE = process.env.SITE ? process.env.SITE.replace(/\/?$/, '/') : '';
+if (!SITE) execFileSync(process.execPath, [path.join(root, 'tools', 'build-site.js'), dist], { stdio: 'ignore' });
+const fflate = require(path.join(root, 'src', 'fflate.min.js'));
 
 const BASE = '/songbook/';
 const server = http.createServer((req, res) => {
@@ -34,8 +37,9 @@ const LOOSE = '---\ntitle: Amazing Grace\nartist: John Newton\nkey: G\ncapo: non
 
 (async () => {
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
-  const home = 'http://127.0.0.1:' + server.address().port + BASE;
-  const browser = await chromium.launch();
+  const home = SITE || 'http://127.0.0.1:' + server.address().port + BASE;
+  const proxy = SITE && (process.env.HTTPS_PROXY || process.env.https_proxy);
+  const browser = await chromium.launch(proxy ? { proxy: { server: proxy } } : {});
   const errs = [];
   const open = async (opts) => {
     const ctx = await browser.newContext(Object.assign({ viewport: { width: 1100, height: 800 }, acceptDownloads: true }, opts || {}));
@@ -192,5 +196,5 @@ const LOOSE = '---\ntitle: Amazing Grace\nartist: John Newton\nkey: G\ncapo: non
 
   assert.deepStrictEqual(errs, [], 'page errors: ' + errs.join(' | '));
   await browser.close();
-  console.log('SITE TESTS PASSED');
+  console.log('SITE TESTS PASSED' + (SITE ? ' against ' + SITE : ''));
 })().then(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }, e => { server.close(); console.error(e); process.exit(1); });
