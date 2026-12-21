@@ -78,23 +78,29 @@ On a song, the floating control at the bottom right starts and pauses autoscroll
 sets its speed, which is remembered per song. The screen is kept awake while a song is open, where the
 device allows it.
 
-## Acoustic and Electric views
+## Acoustic, Electric, Ukulele and Piano views
 
-Each song has two saved setups. The key is shared, because it follows the singer. Capo, tuning, chord
-style and notes are kept per guitar: acoustic at the top level of the song's `my` object, electric under `my.el`.
+Each song has a saved setup per instrument. The key is shared, because it follows the singer. Capo, tuning, chord
+style and notes are kept apart: acoustic at the top level of the song's `my` object, electric under `my.el`,
+ukulele under `my.uk` and piano under `my.pn`.
 
 - Acoustic: `Simple chords` swaps each chord for the easiest version that still fits. Extras and bass notes
   are dropped, and a seventh that belongs to the key is added when it turns a barre chord into an open one.
   It never makes a chord harder (`test/modes.test.js` checks this across keys).
 - Electric: starts with no capo, puts movable shapes first in the chord charts, and `Power chords`
   rewrites the sheet as root-and-fifth chords.
+- Ukulele and Piano: the sheet shows the chords as they sound, with the guitar capo and tuning worked in, and the
+  capo, tuning and guitar-shape controls are put away. Chord charts and scales are drawn for that instrument.
+  Ukulele shapes come from chords-db; piano charts show the chord and its inversions, worked out from its notes.
 
 ## Tunings
 
 `Tuning on the sheet` lists the usual tunings and has an `Other` choice with a box to type any tuning, lowest string
 first. `D A D G B E`, `DADGBE`, `dadgbe` and `Drop D` all read the same way. The note stores the six notes
 (`tuning: D A D G B E`) and the name is looked up for display. Scale diagrams follow a typed tuning. The chord
-library only covers standard shapes, so chord charts for other tunings come from the sheet's own shapes.
+library only covers standard shapes, so for any other tuning the shapes are worked out from the notes
+(`fingerings` in the engine): familiar shapes go first where they still work, then the easiest to hold.
+`test/instruments.test.js` checks each one note by note.
 
 ## Playing aids
 

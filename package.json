@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node test/run.js",
     "screens": "node test/visual/screens.js",
-    "build:chords": "node tools/build-chords.js node_modules/@tombatossals/chords-db/lib/guitar.json src/chords.json",
+    "build:chords": "node tools/build-chords.js node_modules/@tombatossals/chords-db/lib src/chords.js",
     "start": "node server/server.js",
     "e2e": "node test/visual/server.js",
     "build:site": "node tools/build-site.js",
