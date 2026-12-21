@@ -119,6 +119,14 @@ shows only on songs that have a file.
 Tabs are drawn and played by [alphaTab](https://alphatab.net), loaded the first time one is opened. Its small
 "alphaTab.net" credit on longer scores has to stay visible under its terms. PDFs are shown page by page with pdf.js.
 
+## Tuner
+
+`Tuner` on a song shows the open strings for that song: its typed tuning, half or whole step down, or a ukulele's
+G C E A. A string button plays its note, to tune by ear. On an https page, `Listen` uses the microphone: `detectPitch`
+in the engine (the YIN method) finds the note, the nearest string is picked unless one is chosen, and the meter shows
+how many cents flat or sharp it is. Browsers only allow the microphone on https pages and on localhost, so at a plain
+`http://` address the tuner plays notes and cannot listen. Sound is analysed in the page; nothing is stored or sent.
+
 ## Playing aids
 
 - Long lines wrap on a narrow screen. A chord line and its lyric are cut into pieces at word gaps and wrap together,

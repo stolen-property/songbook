@@ -179,6 +179,20 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn.toggle[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
 .extras{display:flex;flex-direction:column;gap:10px}
 .extras:empty{display:none}
+.tn-strings{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tn-s{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:46px;min-height:48px;padding:4px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
+.tn-s .tn-n{font:600 16px/1.1 var(--font-ui)}
+.tn-s .tn-k{font:11px/1 var(--font-mono);color:var(--muted)}
+.tn-s[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.tn-s.on{background:var(--accent-soft)}
+.tn-read{display:grid;grid-template-columns:76px minmax(0,1fr);gap:5px 14px;align-items:center;max-width:540px}
+.tn-note{grid-row:span 2;font:700 40px/1 var(--font-ui);text-align:center}
+.tn-meter{position:relative;height:26px;border-radius:8px;background:var(--sunk)}
+.tn-meter::before{content:"";position:absolute;left:45%;width:10%;top:0;bottom:0;background:var(--good);opacity:.25}
+.tn-meter::after{content:"";position:absolute;left:50%;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--muted)}
+.tn-needle{position:absolute;z-index:1;top:2px;bottom:2px;width:6px;margin-left:-3px;border-radius:3px;background:var(--warn);transition:left .09s linear}
+.tn-meter.ok .tn-needle{background:var(--good)}
+.tn-scale{display:flex;justify-content:space-between;font:11px/1 var(--font-ui);color:var(--muted)}
 .box{display:flex;flex-direction:column;gap:10px;min-width:0;padding:14px 16px;border:1px solid var(--line);border-radius:12px}
 .box-h{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .box-h h2{font:600 12px/1.2 var(--font-ui);letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
@@ -1705,6 +1719,62 @@ const Engine = (() => {
   }
   const TAB_ONLY = '[Tab]\nThis song is played from its tab.';
 
+  // ---------- tuner ----------
+  const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
+  // The pitch in a short stretch of sound, as { freq, clear }, or null when it is too quiet or holds no steady note.
+  // This is the YIN method: it finds the shortest delay at which the wave lines up with itself. That is one cycle of
+  // the note even when its lowest partial is weak, as it is from a plucked string heard through a small microphone.
+  function detectPitch(buf, rate, lo, hi) {
+    const n = buf.length;
+    let power = 0;
+    for (let i = 0; i < n; i++) power += buf[i] * buf[i];
+    if (!n || Math.sqrt(power / n) < 0.003) return null;
+    const maxLag = Math.min(Math.ceil(rate / (lo || 55)), (n >> 1) - 2), minLag = Math.max(2, Math.floor(rate / (hi || 1400)));
+    if (maxLag <= minLag) return null;
+    const w = n - maxLag - 1, d = new Float32Array(maxLag + 2);
+    let sum = 0;
+    d[0] = 1;
+    for (let lag = 1; lag <= maxLag + 1; lag++) {
+      let diff = 0;
+      for (let i = 0; i < w; i++) { const x = buf[i] - buf[i + lag]; diff += x * x; }
+      sum += diff;
+      d[lag] = sum ? diff * lag / sum : 1;
+    }
+    let at = -1;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      if (d[lag] < 0.15) { while (lag < maxLag && d[lag + 1] < d[lag]) lag++; at = lag; break; }
+    }
+    if (at < 0) {
+      at = minLag;
+      for (let lag = minLag; lag <= maxLag; lag++) if (d[lag] < d[at]) at = lag;
+      if (d[at] > 0.35) return null;
+    }
+    const a = d[at - 1], b = d[at], c = d[at + 1], bend = a - 2 * b + c;
+    return { freq: rate / (at + (bend > 0 ? (a - c) / (2 * bend) : 0)), clear: 1 - b };
+  }
+  // The open strings to tune to, lowest first: the note, its pitch, and the string's number counted from the thinnest.
+  // A typed tuning is used when it reads as six notes; otherwise standard, moved down by tuneDown half steps.
+  function tunerStrings(inst, tuning, tuningText, tuneDown) {
+    const make = (midi, names) => midi.map((m, i) => ({ midi: m, name: names[i], number: midi.length - i, freq: midiHz(m) }));
+    if (inst === 'ukulele') return make(UKE_MIDI, ['G', 'C', 'E', 'A']);
+    const own = tuning === 'custom' ? tuningNotes(tuningText) : null, down = Math.max(0, Math.min(2, tuneDown || 0));
+    return own ? make(tuningMidi(tuningText), own) : make(STD_MIDI.map(m => m - down), TUNING_NOTES[down].split(' '));
+  }
+  // How a heard pitch sits against the strings: the string it is for (the nearest, unless one is chosen), how far off
+  // it is in cents, and the nearest string when that is a different one. A hundred cents is one fret.
+  function tunerRead(freq, strings, chosen) {
+    const cents = i => 1200 * Math.log(freq / strings[i].freq) / Math.LN2;
+    let near = 0;
+    strings.forEach((x, i) => { if (Math.abs(cents(i)) < Math.abs(cents(near))) near = i; });
+    const at = chosen != null && strings[chosen] ? chosen : near, off = cents(at);
+    return { string: at, cents: off, inTune: Math.abs(off) <= 5, near: near, nearCents: cents(near) };
+  }
+  function tunerWords(r) {
+    const by = Math.abs(r.cents), low = r.cents < 0;
+    if (by <= 5) return 'In tune.';
+    return (by < 50 ? Math.round(by) + ' cents ' : 'About ' + plural(Math.max(1, Math.round(by / 100)), 'fret') + ' ') + (low ? 'flat. Tune up.' : 'sharp. Tune down.');
+  }
+
   // ---------- backups: the library as a folder of notes plus one settings file ----------
   const SETTINGS_FILE = 'songbook-settings.json';
   // A song read back from one of its notes. The folder above the note stands in for a missing artist.
@@ -1761,6 +1831,7 @@ const Engine = (() => {
     chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord,
     CHORDS_NOTE, chordId, parseFrets, tidyShape, readBook, addToBook, removeFromBook, bookCharts, fretsOf, shapeNotes, sameShape,
     fileExt, fileKind, fileLooksRight, matchFiles, attachName, TAB_ONLY,
+    detectPitch, tunerStrings, tunerRead, tunerWords, midiHz,
     segmentPair, chordOutline, layoutText, songFromNote, backupOf, restoreOf, SETTINGS_FILE };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
@@ -1840,7 +1911,7 @@ Em   Am9   B7   Em
 
   const state = { view: 'songs', songId: null, songs: new Map(), status: 'loading', mode: null, query: '',
     editId: null, fileName: null, dirty: {}, cleaned: null, my: null, myFor: null, renderedRev: null, fs: null, confirmDelete: false,
-    play: null, book: [], bookText: '', attach: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
+    play: null, book: [], bookText: '', attach: null, showCharts: false, showScales: false, showTuner: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
   let db = null, dl = null;
   // Set by the self-hosted server. When present, songs are notes in the vault, reached through its API.
   const API = typeof window.SONGBOOK_API === 'string' ? window.SONGBOOK_API : null;
@@ -2133,6 +2204,7 @@ Em   Am9   B7   Em
     stopScroll();
     stopClick();
     closeMusic();
+    closeTuner();
     state.view = view;
     state.songId = view === 'song' ? id : null;
     state.confirmDelete = false;
@@ -2151,6 +2223,7 @@ Em   Am9   B7   Em
     stopScroll();
     stopClick();
     closeMusic();
+    closeTuner();
     state.view = view;
     state.songId = id;
     state.confirmDelete = false;
@@ -2661,6 +2734,7 @@ Em   Am9   B7   Em
               h('button', { class: 'btn secondary toggle', id: 't-simple', type: 'button', 'aria-pressed': 'false', onclick: toggleSimple }, 'Simple chords'),
               h('button', { class: 'btn secondary toggle', id: 't-charts', type: 'button', 'aria-pressed': 'false', onclick: () => toggleExtra('showCharts', LS_CHARTS) }, 'Chord charts'),
               h('button', { class: 'btn secondary toggle', id: 't-scales', type: 'button', 'aria-pressed': 'false', onclick: () => toggleExtra('showScales', LS_SCALES) }, 'Scales'),
+              h('button', { class: 'btn secondary toggle', id: 't-tuner', type: 'button', 'aria-pressed': 'false', onclick: toggleTuner }, 'Tuner'),
               h('div', { class: 'size' },
                 h('button', { class: 'btn secondary', type: 'button', 'aria-label': 'Smaller text', onclick: () => bumpFs(-1) }, 'A−'),
                 h('button', { class: 'btn secondary', type: 'button', 'aria-label': 'Larger text', onclick: () => bumpFs(1) }, 'A+')))),
@@ -2671,6 +2745,7 @@ Em   Am9   B7   Em
             h('div', { class: 'notes-ai' },
               h('button', { class: 'link', id: 'notes-ai', type: 'button', hidden: !ask, onclick: suggestNotes }, 'Suggest notes'),
               h('span', { id: 'notes-ai-status', 'aria-live': 'polite' }))),
+          h('div', { class: 'extras', id: 'tuner' }),
           h('div', { class: 'extras', id: 'extras' }),
           h('div', { class: 'sheet', id: 'sheet' }),
           h('div', { class: 'music', id: 'music', hidden: true }),
@@ -3114,6 +3189,142 @@ Em   Am9   B7   Em
     [0, key.minor ? 3 : 4, 7, 12].forEach((iv, i) => blip(audio.currentTime + 0.03 + i * 0.015, 440 * Math.pow(2, (root + iv - 69) / 12), 1.8, 0.14, 'triangle'));
   }
 
+  // ---------- tuner ----------
+  // Each string of the song's tuning can be played as a note to tune by ear. Where the browser allows the microphone
+  // (https pages only), the tuner also listens and shows how far off a string is. Nothing is recorded or sent anywhere.
+  const tuner = { stream: null, node: null, tap: null, timer: 0, heard: [], quiet: 0, chosen: null, note: '', tone: null };
+  const canListen = () => !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  function tunerSetup() {
+    const ps = state.play, song = ps.song, uke = ps.inst === 'ukulele';
+    const down = ps.inst === 'guitar' ? ps.my.tuneDown : E.tuneDownOf(song.tuning), own = !uke && song.tuning === 'custom';
+    const readable = own && !!E.tuningNotes(song.tuningText);
+    return { strings: E.tunerStrings(uke ? 'ukulele' : 'guitar', song.tuning, song.tuningText, down),
+      title: uke ? 'Ukulele, G C E A' : readable ? E.tuningTitle('custom', song.tuningText) : down ? E.tuningLabel(down === 1 ? 'half' : 'whole') + ' (' + E.TUNING_NOTES[down] + ')' : 'Standard tuning (' + E.TUNING_NOTES[0] + ')',
+      unread: own && !readable };
+  }
+  function toggleTuner() {
+    state.showTuner = !state.showTuner;
+    if (!state.showTuner) stopListening();
+    tuner.chosen = null;
+    tuner.note = '';
+    renderTuner();
+  }
+  function closeTuner() { state.showTuner = false; stopListening(); }
+  function renderTuner() {
+    const box = $('#tuner'), btn = $('#t-tuner'), ps = state.play;
+    if (!box || !btn || !ps) return;
+    const none = ps.inst === 'piano' && !tabOn(ps.song);   // nothing to tune on a piano; a tab is for a guitar
+    btn.hidden = none;
+    btn.setAttribute('aria-pressed', String(state.showTuner && !none));
+    box.textContent = '';
+    if (!state.showTuner || none) { stopListening(); return; }
+    const set = tunerSetup(), mic = canListen(), on = !!tuner.stream;
+    if (tuner.chosen != null && !set.strings[tuner.chosen]) tuner.chosen = null;
+    box.append(h('div', { class: 'box' },
+      h('div', { class: 'box-h' }, h('h2', null, 'Tuner'), h('span', { class: 'cap' }, set.title)),
+      set.unread ? h('p', { class: 'cap' }, 'This song’s tuning (' + ps.song.tuningText + ') does not read as six notes, so these are the standard strings.') : null,
+      h('div', { class: 'tn-strings', role: 'group', 'aria-label': 'Strings, lowest first' },
+        set.strings.map((x, i) => h('button', { class: 'tn-s', type: 'button', 'data-s': i, 'aria-pressed': String(on && tuner.chosen === i),
+          'aria-label': 'String ' + x.number + ', ' + x.name + (on ? '. Tune to this string.' : '. Play this note.'), onclick: () => chooseString(i) },
+          h('span', { class: 'tn-n' }, x.name), h('span', { class: 'tn-k' }, String(x.number)))),
+        on ? h('button', { class: 'chipbtn', id: 'tn-any', type: 'button', 'aria-pressed': String(tuner.chosen == null), onclick: () => chooseString(null) }, 'Any string') : null),
+      mic ? h('div', { class: 'tn-read' },
+        h('div', { class: 'tn-note', id: 'tn-note' }, '–'),
+        h('div', { class: 'tn-meter', id: 'tn-meter' }, h('span', { class: 'tn-needle', id: 'tn-needle', hidden: true })),
+        h('div', { class: 'tn-scale', 'aria-hidden': 'true' }, h('span', null, 'flat'), h('span', null, 'in tune'), h('span', null, 'sharp'))) : null,
+      h('p', { class: 'cap', id: 'tn-say' }),
+      mic ? h('div', { class: 'row' }, h('button', { class: 'btn ' + (on ? 'secondary' : 'primary'), id: 'tn-listen', type: 'button', onclick: () => (tuner.stream ? stopListening() : listen()) }, on ? 'Stop listening' : 'Listen')) : null));
+    showTuner();
+  }
+  // One note at a time, with enough overtones to be heard on small speakers.
+  let stringWave = null;
+  function playString(x) {
+    if (!sound()) return;
+    if (!stringWave) { const parts = [0, 1, 0.55, 0.4, 0.22, 0.14, 0.08, 0.05]; stringWave = audio.createPeriodicWave(new Float32Array(parts), new Float32Array(parts.length)); }
+    const at = audio.currentTime;
+    if (tuner.tone) try { tuner.tone.g.gain.cancelScheduledValues(at); tuner.tone.g.gain.setTargetAtTime(0.0001, at, 0.02); tuner.tone.o.stop(at + 0.15); } catch (e) {}
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.setPeriodicWave(stringWave);
+    o.frequency.value = x.freq;
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(0.28, at + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 3.4);
+    o.connect(g);
+    g.connect(audio.destination);
+    o.start(at);
+    o.stop(at + 3.5);
+    tuner.tone = { o: o, g: g };
+  }
+  // While listening, a string button says which string to tune to. Otherwise it plays the note.
+  function chooseString(i) {
+    const strings = tunerSetup().strings;
+    if (!tuner.stream) { if (strings[i]) playString(strings[i]); return; }
+    tuner.chosen = i;
+    renderTuner();
+  }
+  function showTuner() {
+    const say = $('#tn-say'), note = $('#tn-note'), needle = $('#tn-needle'), meter = $('#tn-meter');
+    if (!say) return;
+    const strings = tunerSetup().strings, now = Date.now(), fresh = tuner.heard.filter(x => now - x.at < 450);
+    document.querySelectorAll('.tn-s').forEach(b => b.classList.remove('on'));
+    if (!tuner.stream || !fresh.length) {
+      if (note) { note.textContent = tuner.stream && tuner.chosen != null ? strings[tuner.chosen].name : '–'; needle.hidden = true; meter.className = 'tn-meter'; }
+      say.textContent = tuner.note || (tuner.stream ? 'Listening. Play one string and let it ring. Tap a string to tune only to that one.'
+        : canListen() ? 'Tap a string to hear its note, or press Listen and play a string.'
+        : 'Tap a string to hear its note and tune by ear. Listening needs an https address: browsers keep the microphone off on this kind of page.');
+      return;
+    }
+    // The middle of the last few readings, so one stray reading does not move the needle.
+    const r = E.tunerRead(fresh.map(x => x.freq).sort((a, b) => a - b)[fresh.length >> 1], strings, tuner.chosen), x = strings[r.string];
+    note.textContent = x.name;
+    needle.hidden = false;
+    needle.style.left = (50 + Math.max(-50, Math.min(50, r.cents))) + '%';
+    meter.className = 'tn-meter' + (r.inTune ? ' ok' : '');
+    const other = r.near !== r.string && Math.abs(r.nearCents) < 50 ? strings[r.near] : null;
+    say.textContent = other ? 'That sounds like string ' + other.number + ' (' + other.name + '), not string ' + x.number + '.' : 'String ' + x.number + '. ' + E.tunerWords(r);
+    const btn = document.querySelector('.tn-s[data-s="' + r.string + '"]');
+    if (btn) btn.classList.add('on');
+  }
+  function listen() {
+    if (tuner.stream || !canListen() || !sound()) return;
+    tuner.note = '';
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).then(stream => {
+      if (!state.showTuner || state.view !== 'song' || tuner.stream) { stream.getTracks().forEach(t => t.stop()); return; }
+      tuner.stream = stream;
+      tuner.node = audio.createMediaStreamSource(stream);
+      tuner.tap = audio.createAnalyser();
+      tuner.tap.fftSize = audio.sampleRate > 60000 ? 8192 : 4096;
+      tuner.node.connect(tuner.tap);   // heard, never played back or kept
+      const buf = new Float32Array(tuner.tap.fftSize);
+      tuner.heard = [];
+      tuner.chosen = null;
+      tuner.quiet = Date.now();
+      tuner.timer = setInterval(() => {
+        tuner.tap.getFloatTimeDomainData(buf);
+        const p = E.detectPitch(buf, audio.sampleRate), now = Date.now();
+        if (p) { tuner.heard.push({ freq: p.freq, at: now }); if (tuner.heard.length > 7) tuner.heard.shift(); tuner.quiet = now; }
+        else if (now - tuner.quiet > 120000) { stopListening('Stopped listening after two quiet minutes.'); return; }
+        showTuner();
+      }, 70);
+      renderTuner();
+    }, e => {
+      const name = e && e.name;
+      tuner.note = name === 'NotAllowedError' || name === 'SecurityError' ? 'The browser blocked the microphone. Allow it for this site, then press Listen again.'
+        : name === 'NotFoundError' ? 'No microphone was found on this device.' : 'The microphone could not be started.';
+      showTuner();
+    });
+  }
+  function stopListening(why) {
+    if (!tuner.stream) return;
+    clearInterval(tuner.timer);
+    try { tuner.stream.getTracks().forEach(t => t.stop()); tuner.node.disconnect(); } catch (e) {}
+    tuner.stream = tuner.node = tuner.tap = null;
+    tuner.heard = [];
+    tuner.chosen = null;
+    tuner.note = why || '';
+    if (state.showTuner && state.view === 'song') renderTuner();
+  }
+
   // ---------- favorites ----------
   function renderFav() {
     const b = $('#fav'), song = state.songs.get(state.songId);
@@ -3314,6 +3525,7 @@ Em   Am9   B7   Em
     root.classList.toggle('tabbed', on);
     box.hidden = !on;
     box.textContent = '';
+    renderTuner();
     if (!on) return;
     hidePop();
     const idx = Math.min(state.fileIdx || 0, files.length - 1), file = files[idx];
@@ -3671,6 +3883,7 @@ Em   Am9   B7   Em
         names.length ? h('div', { class: 'charts' }, names.map(n => chartCard(n, true))) : h('p', { class: 'cap' }, 'No chords found in this sheet.'), ownShape(ps, names)));
     }
     if (state.showScales) box.append(scalesBox(ps));
+    renderTuner();
   }
   function toggleExtra(key, storeKey) {
     state[key] = !state[key];
@@ -3772,7 +3985,7 @@ Em   Am9   B7   Em
     if (scroll.on) stopScroll(); else startScroll();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') { stopScroll(); stopClick(); if (music && music.api) try { music.api.pause(); } catch (e) {} }
+    if (document.visibilityState !== 'visible') { stopScroll(); stopClick(); stopListening(); if (music && music.api) try { music.api.pause(); } catch (e) {} }
     else if (state.view === 'song') keepAwake(true);
   });
   $('#view-song').addEventListener('click', () => keepAwake(true));

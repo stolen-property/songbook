@@ -118,8 +118,8 @@ keeps running the old image. Songs and play settings are outside the container a
 
 ## Offline and home-screen install
 
-Over plain `http://` the songbook works, with three things switched off by the browser: the offline copy,
-"Add to Home Screen" as an app, and keeping the screen awake while a song scrolls. All three need HTTPS.
+Over plain `http://` the songbook works, with four things switched off by the browser: the offline copy,
+"Add to Home Screen" as an app, keeping the screen awake while a song scrolls, and the tuner's listening (it still plays each string's note). All four need HTTPS.
 Put the songbook behind Nginx Proxy Manager: a proxy host to `SERVER:8085` with a Let's Encrypt certificate,
 Force SSL, and an access list that allows only your own networks. The songbook has no sign-in, so the access
 list is what keeps it private. Afterwards check from outside your network that the name is refused (403).
