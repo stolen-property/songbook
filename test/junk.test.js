@@ -20,4 +20,18 @@ assert.strictEqual(c.body, '[Verse 1]\nG   C\nSpeed\nG   D\n99');
 // browser-title style line keeps its title
 const d = E.clean('Wayfaring Stranger Chords by Traditional @ Ultimate-Guitar.Com\n\n[Verse]\nEm  Am\nwords');
 assert.strictEqual(d.meta.title, 'Wayfaring Stranger'); assert.strictEqual(d.meta.artist, 'Traditional');
+// Ultimate Guitar's toolbar buttons come along in the copy: Tempo and Transpose go, the song stays
+const body = ['[Intro]', 'G5 G#5 G5 G#5', '', '[Verse 1]', 'D5', 'Hey (hey)'];
+const e = E.clean(['Official Sad But True Chords by Metallica', '182,998 views25,826 saves72 comments', 'Tempo', 'Transpose', 'Tuning: D G C F A DKey: CCapo: No capo'].concat(body).join('\n'));
+assert.strictEqual(e.body, body.join('\n')); assert.strictEqual(e.meta.bpm, null); assert.strictEqual(e.meta.tuning, 'whole');
+assert(e.fixes.some(f => f.text === 'Removed 3 lines of website clutter'));
+const toolbar = E.clean(['Some Song Chords by Somebody', 'Tempo', 'Backing track', 'Transpose', 'Metronome', 'Settings', 'Full screen'].concat(body).join('\n'));
+assert.strictEqual(toolbar.body, body.join('\n'));
+// a tempo that is written out is read, however it is written
+[['Tempo', '87'], ['Tempo 87'], ['Tempo: 87'], ['Tempo = 87'], ['\u2669 = 87'], ['87 bpm'], ['Whole song 87 bpm']].forEach(lines => {
+  const got = E.clean(['Some Song Chords by Somebody'].concat(lines, body).join('\n'));
+  assert.strictEqual(got.meta.bpm, 87, lines.join(' / ')); assert.strictEqual(got.body, body.join('\n'), lines.join(' / '));
+});
+// inside the song, a lyric that is only "Tempo" is left alone
+assert(E.clean(['[Verse]', 'G   C', 'Tempo', 'G   D', 'words'].join('\n')).body.includes('\nTempo\n'));
 console.log('JUNK TESTS PASSED');

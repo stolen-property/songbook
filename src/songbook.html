@@ -408,7 +408,7 @@ const Engine = (() => {
     /^\d+ contributors? total\b/i
   ];
   // Bare labels and numbers that are only clutter above the song or right next to other clutter.
-  const SITE_MAYBE = /^(?:speed|font|transpose|simplify|chords|tab|guitar|ukulele|piano|bass|print|edit|favou?rite|share|more versions|pro|official|tuner|strumming|x|×|[+\-−x]?\s*\d+(?:[.,]\d+)?%?)$/i;
+  const SITE_MAYBE = /^(?:speed|font|transpose|simplify|tempo|backing track|metronome|mixer|loop|count[- ]?in|full ?screen|collapse|rewind|settings|chords|tab|guitar|ukulele|piano|bass|print|edit|favou?rite|share|more versions|pro|official|tuner|strumming|x|×|[+\-−x]?\s*\d+(?:[.,]\d+)?%?)$/i;
 
   function notePc(name) {
     const m = /^([A-G])([#b]?)$/.exec(name);
@@ -786,7 +786,7 @@ const Engine = (() => {
     if (m && m[1].length <= 60) { applyMeta('by', m[1].trim(), meta, found); return true; }
     m = /^capo\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+fret)?$/i.exec(t);
     if (m) { applyMeta('capo', m[1], meta, found); return true; }
-    m = /\b(\d{2,3})\s*bpm\b/i.exec(t);
+    m = /\b(\d{2,3})\s*bpm\b/i.exec(t) || /^(?:tempo|♩|♪|𝅘𝅥)\s*[:=]?\s*(\d{2,3})$/i.exec(t);
     if (m) { applyMeta('bpm', m[1], meta, found); return true; }
     return false;
   }
@@ -910,7 +910,11 @@ const Engine = (() => {
       }
       const tr = /^tr\.?\s*([+\-−]?)\s*(\d+)$/i.exec(t);
       if (tr && +tr[2] && +tr[2] <= 11) meta.pasteShift = +tr[2] * (tr[1] && tr[1] !== '+' ? -1 : 1);
-      if (SITE_JUNK.some(r => r.test(t)) || ((inHeader || junkRun) && SITE_MAYBE.test(t))) { n.site++; junkRun = true; continue; }
+      if (SITE_JUNK.some(r => r.test(t)) || ((inHeader || junkRun) && SITE_MAYBE.test(t))) {
+        n.site++; junkRun = true;
+        if (inHeader && /^tempo$/i.test(t)) wantLabel = 'tempo';
+        continue;
+      }
       junkRun = false;
       const sec = parseSection(t);
       if (sec) {
