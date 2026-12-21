@@ -34,7 +34,7 @@ const doc = '<!doctype html><html><head><meta charset=utf8><meta name=viewport c
     style: document.querySelector('#t-simple').textContent + '=' + document.querySelector('#t-simple').getAttribute('aria-pressed'),
     waysHidden: document.querySelector('#ways-grp').hidden,
     capo: document.querySelector('#capo-cap').textContent,
-    charts: Array.from(document.querySelectorAll('#extras .chart')).map(c => c.querySelector('.chart-n').textContent + (c.querySelector('.chart-sub').textContent ? ' (' + c.querySelector('.chart-sub').textContent + ')' : '') + ' ' + (c.querySelector('svg') ? c.querySelector('svg').getAttribute('aria-label').replace(/^.*low to high /, '') : '-')),
+    charts: Array.from(document.querySelectorAll('#extras .chart[data-chord]')).map(c => c.querySelector('.chart-n').textContent + (c.querySelector('.chart-sub').textContent ? ' (' + c.querySelector('.chart-sub').textContent + ')' : '') + ' ' + (c.querySelector('svg') ? c.querySelector('svg').getAttribute('aria-label').replace(/^.*low to high /, '') : '-')),
     notes: document.querySelector('#notes').value, notesLabel: document.querySelector('#notes-sum').textContent
   }));
   await run('modes-electric-desktop', { viewport: { width: 1280, height: 900 }, scheme: 'light' }, '#song-wayfaring-stranger-traditional', async p => {

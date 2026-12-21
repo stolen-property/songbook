@@ -72,20 +72,48 @@ async function explain(e) {
 
 // ---- reading the notes ----
 const parsed = new Map();   // note path -> { mtimeMs, song }
-async function walk(dir, out) {
+// extras collects the tab and PDF files found along the way.
+async function walk(dir, out, extras) {
   for (const ent of await fsp.readdir(dir, { withFileTypes: true })) {
     if (ent.name.startsWith('.') || ent.name.startsWith('_')) continue;
     const full = path.join(dir, ent.name);
-    if (ent.isDirectory()) await walk(full, out);
+    if (ent.isDirectory()) await walk(full, out, extras);
     else if (/\.md$/i.test(ent.name)) out.push(full);
+    else if (E.fileKind(ent.name)) extras.push(full);
   }
   return out;
 }
+const relOf = full => path.relative(SONGS, full).split(path.sep).join('/');
+
+// ---- My Chords: saved shapes, kept as one note at the top of the songs folder ----
+const CHORDS = path.join(SONGS, E.CHORDS_NOTE);
+const chordBook = () => fsp.readFile(CHORDS, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
+let bookQueue = Promise.resolve();
+function changeBook(input) {
+  const run = bookQueue.then(async () => {
+    const op = input && input.op, now = await chordBook();
+    const next = op === 'add' ? E.addToBook(now, input.shape) : op === 'remove' ? E.removeFromBook(now, input.shape) : null;
+    if (next == null) throw fail(400, 'bad_shape');
+    if (next !== now) await writeBeside(CHORDS, next);
+    return { chords: next };
+  });
+  bookQueue = run.catch(() => {});
+  return run;
+}
+// Written beside its final place and renamed in, so Obsidian never sees half a file.
+async function writeBeside(target, data) {
+  const draft = path.join(path.dirname(target), '.songbook-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.tmp');
+  try {
+    await fsp.writeFile(draft, data, { mode: 0o644 });
+    await fsp.rename(draft, target);
+  } catch (e) { await fsp.rm(draft, { force: true }).catch(() => {}); throw e; }
+}
 async function library() {
-  const files = (await walk(SONGS, []).catch(() => [])).sort();
-  const songs = {}, seen = new Set();
+  const extras = [];
+  const files = (await walk(SONGS, [], extras).catch(() => [])).sort();
+  const songs = {}, seen = new Set(), beside = E.matchFiles(files.map(relOf), extras.map(relOf));
   for (const file of files) {
-    const rel = path.relative(SONGS, file).split(path.sep).join('/');
+    const rel = relOf(file);
     seen.add(rel);
     const st = await fsp.stat(file);
     let hit = parsed.get(rel);
@@ -106,6 +134,10 @@ async function library() {
     while (songs[id]) id = base + '-' + n++;
     const st2 = state.songs[rel] || {};
     songs[id] = Object.assign({}, hit.song, { my: st2.my || E.defaultMy(hit.song), fav: !!st2.fav });
+    if (beside[rel]) songs[id].files = await Promise.all(beside[rel].map(async f => {
+      const fst = await fsp.stat(path.join(SONGS, f)).catch(() => null);
+      return { name: f.split('/').pop(), kind: E.fileKind(f), size: fst ? fst.size : 0, at: fst ? Math.round(fst.mtimeMs) : 0 };
+    }));
   }
   for (const rel of Array.from(parsed.keys())) if (!seen.has(rel)) parsed.delete(rel);
   return songs;
@@ -141,14 +173,11 @@ async function putSong(id, input, replace) {
   const old = before ? before.path : null;
   if (old !== rel && fs.existsSync(target) && !replace) throw fail(409, 'exists');
   await fsp.mkdir(path.dirname(target), { recursive: true });
-  // Written beside the note and renamed into place, so Obsidian never sees half a note.
-  const draft = path.join(path.dirname(target), '.songbook-' + process.pid + '-' + Date.now() + '.tmp');
-  try {
-    await fsp.writeFile(draft, E.toMarkdown(song), { mode: 0o644 });
-    await fsp.rename(draft, target);
-  } catch (e) { await fsp.rm(draft, { force: true }).catch(() => {}); throw e; }
+  await writeBeside(target, E.toMarkdown(song));
   if (old && old !== rel) {
     // Title or artist changed: the note moves, and its play settings move with it.
+    const from = path.dirname(within(old)), to = path.dirname(target);
+    for (const f of before.files || []) await fsp.rename(path.join(from, f.name), path.join(to, E.attachName(stemOf(rel), E.fileExt(f.name), n => fs.existsSync(path.join(to, n)))));
     await fsp.rm(within(old), { force: true });
     await fsp.rmdir(path.dirname(within(old))).catch(() => {});   // only goes if it is now empty
     if (state.songs[old]) { state.songs[rel] = state.songs[old]; delete state.songs[old]; }
@@ -174,26 +203,66 @@ async function patchState(id, input) {
 }
 const two = n => String(n).padStart(2, '0');
 const stamp = d => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds());
-async function deleteSong(id) {
-  const song = (await library())[id];
-  if (!song) throw fail(404, 'not_found');
-  // Nothing is destroyed: the note is moved out of the vault into the config folder.
+// Nothing is destroyed: a deleted note or tab file is moved out of the vault into the config folder.
+async function toBin(from, when) {
   const bin = path.join(CONFIG, 'deleted');
   await fsp.mkdir(bin, { recursive: true });
-  const from = within(song.path), to = path.join(bin, stamp(new Date()) + ' ' + path.basename(song.path));
+  const to = path.join(bin, when + ' ' + path.basename(from));
   try { await fsp.rename(from, to); }
   catch (e) {
     if (e.code !== 'EXDEV') throw e;   // the two folders are separate mounts in Docker, so copy then remove
     await fsp.copyFile(from, to);
     try { await fsp.rm(from); } catch (e2) { await fsp.rm(to, { force: true }).catch(() => {}); throw e2; }
   }
+}
+async function deleteSong(id) {
+  const song = (await library())[id];
+  if (!song) throw fail(404, 'not_found');
+  const from = within(song.path), when = stamp(new Date());
+  await toBin(from, when);
+  for (const f of song.files || []) await toBin(path.join(path.dirname(from), f.name), when);
   await fsp.rmdir(path.dirname(from)).catch(() => {});
   delete state.songs[song.path];
   await saveState();
   return { ok: true };
 }
 
+
+// ---- tab and sheet-music files beside a note ----
+const stemOf = rel => rel.split('/').pop().replace(/\.md$/i, '');
+const MAX_FILE = 40e6;
+async function songAndFile(id, name) {
+  const song = (await library())[id];
+  if (!song) throw fail(404, 'not_found');
+  if (name == null) return { song };
+  if (!(song.files || []).some(f => f.name === name)) throw fail(404, 'not_found');   // only files that belong to this song
+  return { song, full: path.join(path.dirname(within(song.path)), name) };
+}
+async function addFile(id, name, data) {
+  const { song } = await songAndFile(id);
+  if (!E.fileKind(name)) throw fail(415, 'file_type');
+  if (!data.length || !E.fileLooksRight(name, data)) throw fail(415, 'file_unreadable');
+  const dir = path.dirname(within(song.path));
+  await writeBeside(path.join(dir, E.attachName(stemOf(song.path), E.fileExt(name), n => fs.existsSync(path.join(dir, n)))), data);
+  return { song: (await library())[id] };
+}
+async function dropFile(id, name) {
+  const { full } = await songAndFile(id, name);
+  await toBin(full, stamp(new Date()));
+  return { song: (await library())[id] };
+}
+
 // ---- http ----
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    if (Number(req.headers['content-length']) > limit) { reject(fail(413, 'too_large')); req.resume(); return; }
+    let size = 0;
+    const chunks = [];
+    req.on('data', c => { size += c.length; if (size > limit) { reject(fail(413, 'too_large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
 function readJson(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -217,7 +286,20 @@ async function handle(req, res) {
     const bad = await problems();
     return json(res, bad.length ? 503 : 200, { ok: !bad.length, songs: Object.keys(await library()).length, folder: SONGS, problems: bad });
   }
-  if (p === '/api/songs' && req.method === 'GET') return json(res, 200, { songs: await library(), problems: await problems() });
+  if (p === '/api/songs' && req.method === 'GET') return json(res, 200, { songs: await library(), chords: await chordBook(), problems: await problems() });
+  if (p === '/api/chords' && req.method === 'GET') return json(res, 200, { chords: await chordBook() });
+  if (p === '/api/chords' && req.method === 'POST') return json(res, 200, await changeBook(await readJson(req)));
+  const mf = /^\/api\/songs\/([^/]+)\/files\/([^/]+)$/.exec(p);
+  if (mf) {
+    const id = decodeURIComponent(mf[1]), name = decodeURIComponent(mf[2]);
+    if (req.method === 'GET') {
+      const { full } = await songAndFile(id, name);
+      return send(res, 200, E.fileKind(name) === 'pdf' ? 'application/pdf' : 'application/octet-stream', await fsp.readFile(full));
+    }
+    if (req.method === 'PUT') return json(res, 200, await addFile(id, name, await readRaw(req, MAX_FILE)));
+    if (req.method === 'DELETE') return json(res, 200, await dropFile(id, name));
+    throw fail(405, 'method_not_allowed');
+  }
   if (m) {
     const id = decodeURIComponent(m[1]);
     if (m[2] && req.method === 'PATCH') return json(res, 200, await patchState(id, await readJson(req)));

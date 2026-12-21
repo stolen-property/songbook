@@ -28,6 +28,7 @@ const inline = value => JSON.stringify(value).replace(/</g, '\\u003c').split(LIN
 // Every file that ships beside the page, and how it is served.
 const FILES = {
   'chords.js': 'text/javascript', 'pdf.min.js': 'text/javascript', 'pdf.worker.min.js': 'text/javascript', 'fflate.min.js': 'text/javascript',
+  'alphatab.min.js': 'text/javascript', 'bravura.woff2': 'font/woff2', 'sonivox.sf3': 'application/octet-stream',
   'sw.js': 'text/javascript', 'manifest.webmanifest': 'application/manifest+json', 'icon.svg': 'image/svg+xml',
   'icon-192.png': 'image/png', 'icon-512.png': 'image/png', 'apple-touch-icon.png': 'image/png'
 };

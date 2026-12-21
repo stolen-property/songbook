@@ -54,6 +54,44 @@ const call = async (method, url, body) => { const r = await fetch(base + url, { 
   r = await call('DELETE', '/api/songs/traditional-shenandoah-traditional');
   assert.strictEqual(r.status, 200); assert(!fs.existsSync(shen)); assert(!fs.existsSync(path.dirname(shen)));
   assert.strictEqual(fs.readdirSync(path.join(config, 'deleted')).length, 1);
+  // ---- tab files beside a note ----
+  const sid = 'john-newton-amazing-grace-my-chains-are-gone-john-newton', dir = path.join(songs, 'John Newton'), stem = 'Amazing Grace (My Chains Are Gone) - John Newton';
+  const put = async (name, bytes, song) => { const x = await fetch(base + '/api/songs/' + (song || sid) + '/files/' + encodeURIComponent(name), { method: 'PUT', body: bytes }); return { status: x.status, data: await x.json() }; };
+  const gp = Buffer.concat([Buffer.from('PK\u0003\u0004'), Buffer.alloc(3000, 7)]), pdf = Buffer.from('%PDF-1.4\n' + 'x'.repeat(500));
+  r = await put('anything I like.GP', gp); assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+  assert.deepStrictEqual(r.data.song.files.map(f => [f.name, f.kind, f.size]), [[stem + '.gp', 'score', gp.length]]);
+  r = await put('second.gp', gp); r = await put('music.pdf', pdf);
+  assert.deepStrictEqual(r.data.song.files.map(f => f.name).sort(), [stem + ' (2).gp', stem + '.gp', stem + '.pdf']);
+  const got = await fetch(base + '/api/songs/' + sid + '/files/' + encodeURIComponent(stem + '.gp'));
+  assert(Buffer.from(await got.arrayBuffer()).equals(gp)); assert.strictEqual(got.headers.get('content-type'), 'application/octet-stream');
+  // the wrong kind, the wrong contents, a song that is not there, and names that reach elsewhere
+  assert.strictEqual((await put('run.exe', gp)).status, 415); assert.strictEqual((await put('fake.pdf', gp)).status, 415); assert.strictEqual((await put('empty.gp', '')).status, 415);
+  assert.strictEqual((await put('a.gp', gp, 'nobody')).status, 404);
+  for (const bad of ['../../config/state.json', '..%2f..%2fconfig%2fstate.json', 'Amazing Grace.md', stem + '.md']) assert.strictEqual((await fetch(base + '/api/songs/' + sid + '/files/' + encodeURIComponent(bad))).status, 404, bad);
+  assert.strictEqual((await fetch(base + '/api/songs/' + sid + '/files/' + encodeURIComponent('../x.gp'), { method: 'DELETE' })).status, 404);
+  // renaming the song takes its files along; taking one off moves it to the deleted folder
+  r = await call('GET', '/api/songs');
+  r = await call('PUT', '/api/songs/' + sid, Object.assign({}, r.data.songs[sid], { artist: 'J. Newton' }));
+  assert(!fs.existsSync(dir), 'the old folder is empty and gone');
+  assert.deepStrictEqual(fs.readdirSync(path.join(songs, 'J. Newton')).sort(), ['Amazing Grace (My Chains Are Gone) - J. Newton (2).gp', 'Amazing Grace (My Chains Are Gone) - J. Newton.gp', 'Amazing Grace (My Chains Are Gone) - J. Newton.md', 'Amazing Grace (My Chains Are Gone) - J. Newton.pdf']);
+  const nid = r.data.id;
+  r = await call('DELETE', '/api/songs/' + nid + '/files/' + encodeURIComponent('Amazing Grace (My Chains Are Gone) - J. Newton (2).gp'));
+  assert.strictEqual(r.data.song.files.length, 2);
+  const binned = () => fs.readdirSync(path.join(config, 'deleted')).filter(f => /Newton/.test(f));
+  assert.strictEqual(binned().length, 1);
+  r = await call('DELETE', '/api/songs/' + nid); assert.strictEqual(r.status, 200);
+  assert.strictEqual(binned().length, 4); assert(!fs.existsSync(path.join(songs, 'J. Newton')));
+  // ---- My Chords ----
+  r = await call('GET', '/api/songs'); assert.strictEqual(r.data.chords, '');
+  const [c1, c2] = await Promise.all([{ inst: 'guitar', tuning: 'Drop D', name: 'G', frets: '5 x 0 0 0 3' }, { inst: 'ukulele', name: 'C', frets: [0, 0, 0, 3] }].map(shape => call('POST', '/api/chords', { op: 'add', shape })));
+  assert.strictEqual(c1.status, 200); assert.strictEqual(c2.status, 200);
+  const book = path.join(songs, '_My Chords.md');
+  assert(/G +5 x 0 0 0 3/.test(fs.readFileSync(book, 'utf8')) && /C +0 0 0 3/.test(fs.readFileSync(book, 'utf8')), 'two saves at once both land');
+  fs.appendFileSync(book, '\nMy own words stay put.\n');
+  r = await call('POST', '/api/chords', { op: 'remove', shape: { inst: 'ukulele', name: 'C', frets: '0003' } });
+  assert(!/0 0 0 3\n/.test(r.data.chords.split('Ukulele')[1]) && /My own words stay put/.test(fs.readFileSync(book, 'utf8')));
+  assert.strictEqual((await call('POST', '/api/chords', { op: 'add', shape: { name: 'nope', frets: '1' } })).status, 400);
+  r = await call('GET', '/api/songs'); assert(!Object.values(r.data.songs).some(x => /My Chords/.test(x.title)), 'the chord note is not a song'); assert(/5 x 0 0 0 3/.test(r.data.chords));
   // bad input and paths
   assert.strictEqual((await call('PUT', '/api/songs/x', { title: '', body: 'x' })).status, 400);
   assert.strictEqual((await call('PUT', '/api/songs/x', { title: '../../etc/passwd', artist: '..', body: 'x' })).status, 200);
@@ -67,7 +105,7 @@ const call = async (method, url, body) => { const r = await fetch(base + url, { 
   // a healthy setup reports no problems, deleted notes carry a readable date, and no drafts are left behind
   r = await call('GET', '/api/health'); assert.strictEqual(r.status, 200); assert.deepStrictEqual(r.data.problems, []);
   r = await call('GET', '/api/songs'); assert.deepStrictEqual(r.data.problems, []);
-  assert(/^\d{4}-\d\d-\d\d \d{6} Shenandoah - Traditional\.md$/.test(fs.readdirSync(path.join(config, 'deleted'))[0]));
+  assert(fs.readdirSync(path.join(config, 'deleted')).some(f => /^\d{4}-\d\d-\d\d \d{6} Shenandoah - Traditional\.md$/.test(f)));
   const everything = fs.readdirSync(songs, { recursive: true }).map(String);
   assert(everything.length > 0 && everything.every(f => !path.basename(f).startsWith('.songbook-')), 'draft left behind: ' + everything.join(', '));
   await permissions();

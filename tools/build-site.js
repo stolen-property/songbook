@@ -22,6 +22,7 @@ fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'index.html'), shell(page, { boot: boot, title: TITLE }));
 Object.keys(FILES).forEach(name => fs.copyFileSync(path.join(src, name), path.join(out, name)));
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
+fs.cpSync(path.join(root, 'licenses'), path.join(out, 'licenses'), { recursive: true });   // the music font, sounds and tab engine ask to travel with theirs
 
 const size = fs.readdirSync(out).reduce((n, f) => n + fs.statSync(path.join(out, f)).size, 0);
 console.log('Built ' + fs.readdirSync(out).length + ' files, ' + Math.round(size / 1024) + ' KB, in ' + out);

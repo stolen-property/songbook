@@ -190,6 +190,32 @@ button,input,select,textarea{font:inherit;color:inherit}
 .chart-nav span{white-space:nowrap}
 .chart-nav{display:flex;align-items:center;gap:6px;font:11px/1 var(--font-mono);color:var(--muted)}
 .chart-nav button{width:28px;height:26px;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);font-size:15px;line-height:1;cursor:pointer}
+.chart{position:relative}
+.star{position:absolute;right:-2px;top:-7px;width:30px;height:30px;padding:0;border:0;background:none;color:var(--muted);font-size:16px;line-height:1;cursor:pointer}
+.star:hover{color:var(--accent)}
+.star[aria-pressed="true"]{color:var(--brass)}
+.own summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
+.own-in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) 100px;gap:10px 12px;align-items:start;max-width:560px;margin-top:10px}
+.own-in .f{grid-column:auto}
+.own-in .chart{grid-row:span 2}
+.own-in .own-say{grid-column:1/3;display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.tabbed .song-grid{grid-template-columns:minmax(0,1fr)}
+.tabbed .panel,.tabbed #sheet,.tabbed #extras,.tabbed .modes,.tabbed #now,.tabbed #mode-note,.tabbed #t-simple,.tabbed #t-charts,.tabbed #t-scales{display:none}
+.music{display:flex;flex-direction:column;gap:12px;min-width:0}
+.mu-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.mu-bar select{min-height:40px;max-width:100%;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--surface);font-size:14px}
+.mu-bar .btn.primary{min-width:92px}
+.pick{display:inline-flex;align-self:flex-start;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.pick button{min-height:32px;padding:4px 12px;border:0;border-radius:8px;background:none;color:var(--muted);font-size:13px;font-weight:600;cursor:pointer}
+.pick button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.paper{position:relative;isolation:isolate;min-width:0;padding:16px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow-x:auto}
+.paper.pages{display:flex;flex-direction:column;align-items:center;gap:14px;background:var(--sunk)}
+.pdf-page{position:relative;flex:none;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.18)}
+.pdf-page canvas{display:block;width:100%;height:100%}
+.at-cursor-bar{background:var(--accent);opacity:.10}
+.at-cursor-beat{background:var(--accent);width:3px;opacity:.75}
+.at-selection div{background:var(--accent);opacity:.12}
+.at-highlight *{fill:var(--accent);stroke:var(--accent)}
 .chart.keys{width:176px}
 .pk-w{fill:#FDFDFB;stroke:#8A93A1;stroke-width:1}
 .pk-b{fill:#1B2027;stroke:#1B2027;stroke-width:1}
@@ -247,6 +273,11 @@ button,input,select,textarea{font:inherit;color:inherit}
 @media (max-width:520px){
   .sheet{padding:14px;font-size:var(--fs,12.5px)}
   .modes button{padding:6px 11px;font-size:13px}
+  .own-in{grid-template-columns:minmax(0,1fr) 100px}
+  .own-in .chart{grid-column:2;grid-row:1/4}
+  .own-in .f{grid-column:1}
+  .own-in .own-say{grid-column:1}
+  .paper{padding:10px 4px}
   .f{grid-column:span 3}
   .f.w3{grid-column:span 6}
   #paste{min-height:300px}
@@ -287,9 +318,10 @@ button,input,select,textarea{font:inherit;color:inherit}
           <label class="lbl" for="paste">Paste a chord sheet</label>
           <textarea id="paste" spellcheck="false" placeholder="Paste chords and lyrics here, straight from wherever you found them."></textarea>
           <div class="row">
-            <label class="lbl" for="file">or open a .txt, .md or .pdf file</label>
-            <input type="file" id="file" accept=".txt,.md,.cho,.chopro,.crd,.pdf,text/plain,text/markdown,application/pdf">
+            <label class="lbl" for="file">or open a text, PDF, Guitar Pro or MusicXML file</label>
+            <input type="file" id="file" accept=".txt,.md,.cho,.chopro,.crd,.pdf,.gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.mxl,.xml,.capx,text/plain,text/markdown,application/pdf">
           </div>
+          <label class="cap" id="keep-row" hidden><input type="checkbox" id="keep-file"> <span id="keep-say"></span></label>
           <div class="row"><button type="button" class="btn secondary" id="try-example">Try a messy example</button></div>
         </div>
         <div class="add-out">
@@ -1528,6 +1560,147 @@ const Engine = (() => {
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80).replace(/-+$/, '');
   }
 
+  // ---------- My Chords: one note of saved shapes that every song draws on ----------
+  // The note is meant to be read and edited by hand. A heading says which strings the shapes under it are for, and
+  // each line is a chord name and one fret per string, lowest first. Anything else in the note is left alone.
+  const CHORDS_NOTE = '_My Chords.md';
+  const CHORDS_START = ['---', 'title: My Chords', 'tags: [chords]', '---', '',
+    'Shapes saved here come up first in every song that uses the chord. One to a line: the chord name, then a fret for',
+    'each string from lowest to highest, with x for a string that is not played. The heading says what the strings are tuned to.', ''].join('\n');
+  // Two names for the same chord match: Bb and A#, Am and Amin, Cmaj7 and CM7.
+  function chordId(name) {
+    const t = chordTones(name);
+    return t ? t.pc + ':' + Array.from(new Set(t.tones.map(x => mod(x.iv, 12)))).sort((a, b) => a - b).join('.') + (t.bass == null ? '' : '/' + t.bass) : String(name).replace(/\*+$/, '');
+  }
+  // "x 3 2 0 1 0", "x32010", "10-12-12-11-10-10" or "0 0 0 3". Null when it is not one fret per string.
+  function parseFrets(s, strings) {
+    const t = String(s).trim(), raw = /^[xX\d]{4,6}$/.test(t) ? t.split('') : t.split(/[\s,\-]+/).filter(Boolean);
+    if ((strings ? raw.length !== strings : raw.length !== 4 && raw.length !== 6) || !raw.every(f => /^(?:x|\d{1,2})$/i.test(f))) return null;
+    const frets = raw.map(f => (/x/i.test(f) ? 'x' : +f));
+    return frets.some(f => f !== 'x') && frets.every(f => f === 'x' || f <= 24) ? frets : null;
+  }
+  // A shape fit to keep: { inst, tuning, name, frets }. Half and whole step down use standard shapes, so they count as standard.
+  function tidyShape(e) {
+    if (!e || typeof e !== 'object') return null;
+    const inst = e.inst === 'ukulele' ? 'ukulele' : 'guitar', name = String(e.name || '').trim().replace(/\*+$/, '');
+    const frets = parseFrets(Array.isArray(e.frets) ? e.frets.join(' ') : e.frets, inst === 'ukulele' ? 4 : 6);
+    if (!frets || name.length > 24 || !CHORD_RE.test(name)) return null;
+    let tuning = '';
+    if (inst === 'guitar' && e.tuning) {
+      const t = parseTuning(e.tuning);
+      if (t.tuning === 'custom') { if (!tuningNotes(t.text)) return null; tuning = t.text; }
+    }
+    return { inst: inst, tuning: tuning, name: name, frets: frets };
+  }
+  function bookHeading(e) { return e.inst === 'ukulele' ? 'Ukulele' : 'Guitar, ' + (e.tuning ? tuningTitle('custom', e.tuning) : 'standard tuning'); }
+  function sameStrings(a, b) {
+    const pcs = x => (x.tuning ? tuningNotes(x.tuning).map(notePc).join() : '');
+    return a.inst === b.inst && pcs(a) === pcs(b);
+  }
+  function sameShape(a, b) { return sameStrings(a, b) && chordId(a.name) === chordId(b.name) && a.frets.join() === b.frets.join(); }
+  function readBook(text) {
+    const out = [];
+    let where = { inst: 'guitar', tuning: '' };
+    String(text || '').replace(/\r\n?/g, '\n').split('\n').forEach((line, at) => {
+      const head = /^#{1,6}\s+(.*)$/.exec(line.trim());
+      if (head) {
+        const t = head[1].replace(/\bguitar\b|\btuning\b/gi, '').replace(/^[\s,:\-]+|[\s,:\-]+$/g, ''), notes = tuningNotes(t), tuned = notes ? parseTuning(t) : null;
+        where = /\buku?lele\b|\buke\b/i.test(head[1]) ? { inst: 'ukulele', tuning: '' } : { inst: 'guitar', tuning: tuned && tuned.tuning === 'custom' ? tuned.text : '' };
+        return;
+      }
+      const m = /^\s*(?:[-*]\s+)?([A-G][#b]?\S*?)\s*[:=]?\s+([xX\d][xX\d\s,\-]*?)\s*$/.exec(line);
+      const frets = m ? parseFrets(m[2]) : null;
+      if (!frets) return;
+      const e = tidyShape({ inst: frets.length === 4 ? 'ukulele' : 'guitar', tuning: where.inst === 'guitar' ? where.tuning : '', name: m[1], frets: frets });
+      if (e) { e.line = at; out.push(e); }
+    });
+    return out;
+  }
+  function addToBook(text, shape) {
+    const e = tidyShape(shape);
+    if (!e) return null;
+    text = String(text || '').trim() ? String(text).replace(/\r\n?/g, '\n') : CHORDS_START;
+    const book = readBook(text);
+    if (book.some(b => sameShape(b, e))) return text;
+    const row = e.name + ' '.repeat(Math.max(2, 10 - e.name.length)) + e.frets.join(' '), lines = text.replace(/\s+$/, '').split('\n');
+    const near = book.filter(b => sameStrings(b, e));
+    if (near.length) lines.splice(near[near.length - 1].line + 1, 0, row);
+    else {
+      // The heading may still be there from shapes that were taken out.
+      const at = lines.findIndex(l => l.trim() === '## ' + bookHeading(e));
+      const fence = at < 0 ? -1 : lines.findIndex((l, i) => i > at && /^```/.test(l.trim()));
+      if (fence >= 0 && !lines.slice(at + 1, fence).some(l => /^#/.test(l.trim()))) lines.splice(fence + 1, 0, row);
+      else lines.push('', '## ' + bookHeading(e), '', '```chords', row, '```');
+    }
+    return lines.join('\n') + '\n';
+  }
+  function removeFromBook(text, shape) {
+    const e = tidyShape(shape);
+    if (!e) return null;
+    const gone = readBook(text).filter(b => sameShape(b, e)).map(b => b.line);
+    return String(text || '').replace(/\r\n?/g, '\n').split('\n').filter((l, i) => gone.indexOf(i) < 0).join('\n');
+  }
+  // The saved shapes for one chord on these strings, ready to draw.
+  function bookCharts(book, name, inst, tuning) {
+    const want = { inst: inst, tuning: tuning || '' }, id = chordId(name);
+    if (want.tuning && !tuningNotes(want.tuning)) return [];
+    return (book || []).filter(b => sameStrings(b, want) && chordId(b.name) === id).map(b => {
+      const hand = handFor(b.frets), p = hand.count <= 4 ? absToPosition(b.frets, hand) : shapeToPosition(b.frets);
+      p.mine = true;
+      p.sub = 'my chord';
+      return p;
+    });
+  }
+  function fretsOf(p) { return p.frets.map(f => (f === 'x' || f === 0 ? f : f + p.baseFret - 1)); }
+  // What a typed shape really plays, to catch a slip: the notes, and any that are not in the chord.
+  function shapeNotes(shape) {
+    const e = tidyShape(shape), t = e && chordTones(e.name);
+    if (!e) return null;
+    const open = e.inst === 'ukulele' ? UKE_MIDI : e.tuning ? tuningMidi(e.tuning) : STD_MIDI, notes = [], odd = [];
+    e.frets.forEach((f, i) => {
+      if (f === 'x') return;
+      const pc = mod(open[i] + f, 12), tone = t && t.tones.find(x => mod(t.pc + x.iv, 12) === pc);
+      const nm = tone ? chordNoteName(t, tone) : NEUTRAL[pc];
+      notes.push(nm);
+      if (t && !tone && pc !== t.bass && odd.indexOf(nm) < 0) odd.push(nm);
+    });
+    return { notes: notes, odd: odd };
+  }
+
+  // ---------- tab and sheet-music files that sit next to a song's note ----------
+  const FILE_KINDS = { gp: 'score', gp3: 'score', gp4: 'score', gp5: 'score', gpx: 'score', musicxml: 'score', mxl: 'score', xml: 'score', capx: 'score', pdf: 'pdf' };
+  function fileExt(name) { const m = /\.([A-Za-z0-9]+)$/.exec(String(name || '')); return m ? m[1].toLowerCase() : ''; }
+  function fileKind(name) { return FILE_KINDS[fileExt(name)] || null; }
+  // A quick look at the first bytes, so a mislabelled file is caught before it is stored.
+  function fileLooksRight(name, bytes) {
+    const ext = fileExt(name), text = Array.from(bytes.slice(0, 1024), b => String.fromCharCode(b)).join('');
+    if (ext === 'pdf') return text.indexOf('%PDF') >= 0;
+    if (ext === 'gp' || ext === 'mxl' || ext === 'capx') return text.slice(0, 2) === 'PK';
+    if (ext === 'gpx') return /^BCF[SZ]/.test(text);
+    if (/^gp[345]$/.test(ext)) return text.slice(0, 40).indexOf('FICHIER GUITAR') >= 0;
+    if (ext === 'xml' || ext === 'musicxml') return /^(?:\u00ef\u00bb\u00bf)?\s*</.test(text) || /^(?:\u00ff\u00fe|\u00fe\u00ff)/.test(text);
+    return false;
+  }
+  // Which note each file belongs to: "Song - Artist.gp" and "Song - Artist (2).gp" go with "Song - Artist.md" beside them.
+  function matchFiles(notes, files) {
+    const stem = p => p.replace(/\.[^.\/]+$/, ''), out = {};
+    files.filter(f => fileKind(f)).sort().forEach(f => {
+      const s = stem(f);
+      const hits = notes.filter(n => { const k = stem(n); return s === k || (s.indexOf(k + ' (') === 0 && s.indexOf('/', k.length) < 0); });
+      if (!hits.length) return;
+      const best = hits.reduce((a, b) => (stem(b).length > stem(a).length ? b : a));
+      (out[best] = out[best] || []).push(f);
+    });
+    return out;
+  }
+  // A free name beside the note, keeping the kind of file: "Song - Artist.gp", then "Song - Artist (2).gp".
+  function attachName(stem, ext, taken) {
+    let name = stem + '.' + ext, n = 2;
+    while (taken(name)) name = stem + ' (' + n++ + ').' + ext;
+    return name;
+  }
+  const TAB_ONLY = '[Tab]\nThis song is played from its tab.';
+
   // ---------- backups: the library as a folder of notes plus one settings file ----------
   const SETTINGS_FILE = 'songbook-settings.json';
   // A song read back from one of its notes. The folder above the note stands in for a missing artist.
@@ -1582,6 +1755,8 @@ const Engine = (() => {
     toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, tuningTitle, tuningNotes, noteList, parseTuning, TUNING_NOTES, NAMED_TUNINGS,
     chordTones, chordNoteName, tuningMidi, fingerings, pianoChord, pianoScale, guitarCharts, ukuleleCharts, plainChord, handFor, repairText, STD_MIDI, UKE_MIDI,
     chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord,
+    CHORDS_NOTE, chordId, parseFrets, tidyShape, readBook, addToBook, removeFromBook, bookCharts, fretsOf, shapeNotes, sameShape,
+    fileExt, fileKind, fileLooksRight, matchFiles, attachName, TAB_ONLY,
     segmentPair, chordOutline, layoutText, songFromNote, backupOf, restoreOf, SETTINGS_FILE };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
@@ -1593,7 +1768,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   'use strict';
   const E = Engine;
   const $ = (s, r) => (r || document).querySelector(s);
-  const LS_SONGS = 'songbook.songs.v1', LS_FS = 'songbook.fs', LS_PANEL = 'songbook.panel', LS_CHARTS = 'songbook.charts', LS_SCALES = 'songbook.scales';
+  const LS_SONGS = 'songbook.songs.v1', LS_FS = 'songbook.fs', LS_PANEL = 'songbook.panel', LS_CHARTS = 'songbook.charts', LS_SCALES = 'songbook.scales', LS_BOOK = 'songbook.chords', LS_ZOOM = 'songbook.tabzoom', LS_STAVES = 'songbook.staves';
   const LIB = (typeof window.CHORD_LIB === 'object' && window.CHORD_LIB) || null;
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -1661,7 +1836,7 @@ Em   Am9   B7   Em
 
   const state = { view: 'songs', songId: null, songs: new Map(), status: 'loading', mode: null, query: '',
     editId: null, fileName: null, dirty: {}, cleaned: null, my: null, myFor: null, renderedRev: null, fs: null, confirmDelete: false,
-    play: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
+    play: null, book: [], bookText: '', attach: null, showCharts: false, showScales: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
   let db = null, dl = null;
   // Set by the self-hosted server. When present, songs are notes in the vault, reached through its API.
   const API = typeof window.SONGBOOK_API === 'string' ? window.SONGBOOK_API : null;
@@ -1693,6 +1868,7 @@ Em   Am9   B7   Em
           put: (id, song) => run('songs', 'readwrite', s => { s.put(song, id); }),
           putMany: rows => run('songs', 'readwrite', s => { rows.forEach(r => s.put(r[1], r[0])); }),
           del: id => run('songs', 'readwrite', s => { s.delete(id); }),
+          delMeta: keys => run('meta', 'readwrite', s => { keys.forEach(k => s.delete(k)); }),
           meta: key => { let r; return run('meta', 'readonly', s => { r = s.get(key); }).then(() => r.result); },
           setMeta: (key, value) => run('meta', 'readwrite', s => { s.put(value, key); })
         });
@@ -1704,6 +1880,7 @@ Em   Am9   B7   Em
       rows.forEach(r => state.songs.set(r[0], r[1]));
       dev = d;
       state.mode = 'device';
+      d.meta('chords').then(setBook, () => {});
       // The first time, two public-domain songs are put in so the page is not empty.
       return d.meta('seeded').then(seeded => {
         const seeds = window.SONGBOOK_SEEDS;
@@ -1730,7 +1907,7 @@ Em   Am9   B7   Em
     });
   }
   function api(method, url, body) {
-    return fetch(API + url, { method: method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
+    return fetch(API + url, { method: method, keepalive: method === 'PATCH', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
       .then(r => r.json().catch(() => ({})).then(j => {
         if (!r.ok) throw { code: j.error || 'http_' + r.status, message: j.message || '' };
         // The server says when a folder is mapped wrong or not writable, so the page can say so too.
@@ -1742,6 +1919,7 @@ Em   Am9   B7   Em
     return api('GET', '/songs').then(j => {
       const m = new Map();
       Object.keys(j.songs || {}).forEach(k => m.set(k, j.songs[k]));
+      setBook(j.chords);
       if (myPending && m.has(myPending.id)) m.get(myPending.id).my = myPending.my;
       state.songs = m;
       state.status = 'ready';
@@ -1812,10 +1990,51 @@ Em   Am9   B7   Em
   function removeSong(id) {
     if (API) return api('DELETE', '/songs/' + encodeURIComponent(id)).then(() => { state.songs.delete(id); });
     if (db) return chain(id, () => db.collection('songs').doc(id).delete());
-    if (dev) return chain(id, () => dev.del(id)).then(() => { state.songs.delete(id); });
+    if (dev) return chain(id, () => dev.del(id).then(() => dev.delMeta(((state.songs.get(id) || {}).files || []).map(f => fileKey(id, f.name))))).then(() => { state.songs.delete(id); });
     state.songs.delete(id);
     persistLocal();
     return Promise.resolve();
+  }
+  // My Chords: the text of the note is the record; the parsed shapes are what the charts use.
+  function setBook(text) { state.bookText = String(text || ''); state.book = E.readBook(state.bookText); }
+  function changeBook(op, shape) {
+    if (API) return api('POST', '/chords', { op: op, shape: shape }).then(j => setBook(j.chords));
+    const next = op === 'add' ? E.addToBook(state.bookText, shape) : E.removeFromBook(state.bookText, shape);
+    if (next == null) return Promise.reject({ code: 'bad_shape' });
+    const done = () => setBook(next);
+    if (dev) return chain('chords', () => dev.setMeta('chords', next)).then(done);
+    try { localStorage.setItem(LS_BOOK, next); } catch (e) {}
+    done();
+    return Promise.resolve();
+  }
+  // Tab and PDF files. On the server they sit beside the song's note; on a device they are kept in its database.
+  const fileKey = (id, name) => 'file:' + id + '/' + name;
+  function canFiles() { return !!API || !!dev; }
+  function songFiles(song) { return ((song && song.files) || []).filter(f => E.fileKind(f.name)); }
+  function addFile(id, name, bytes) {
+    if (!E.fileKind(name)) return Promise.reject({ code: 'file_type' });
+    if (!bytes.length || !E.fileLooksRight(name, bytes)) return Promise.reject({ code: 'file_unreadable' });
+    if (bytes.length > 40e6) return Promise.reject({ code: 'too_large' });
+    if (API) return fetch(API + '/songs/' + encodeURIComponent(id) + '/files/' + encodeURIComponent(name), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes })
+      .then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) throw { code: j.error || 'http_' + r.status }; state.songs.set(id, j.song); }));
+    const song = state.songs.get(id), have = songFiles(song).map(f => f.name);
+    const own = E.attachName(E.vaultPath(song).split('/').pop().replace(/\.md$/, ''), E.fileExt(name), n => have.indexOf(n) >= 0);
+    return dev.setMeta(fileKey(id, own), bytes).then(() => {
+      song.files = songFiles(song).concat([{ name: own, kind: E.fileKind(own), size: bytes.length, at: Date.now() }]);
+      song.myAt = Date.now();
+      return devPut(id, song);
+    });
+  }
+  function readFileOf(id, f) {
+    if (API) return fetch(API + '/songs/' + encodeURIComponent(id) + '/files/' + encodeURIComponent(f.name)).then(r => { if (!r.ok) throw { code: 'http_' + r.status }; return r.arrayBuffer(); }).then(b => new Uint8Array(b));
+    return dev.meta(fileKey(id, f.name)).then(b => { if (!b) throw { code: 'not_found' }; return new Uint8Array(b); });
+  }
+  function dropFile(id, f) {
+    if (API) return api('DELETE', '/songs/' + encodeURIComponent(id) + '/files/' + encodeURIComponent(f.name)).then(j => { state.songs.set(id, j.song); });
+    const song = state.songs.get(id);
+    song.files = songFiles(song).filter(x => x.name !== f.name);
+    song.myAt = Date.now();
+    return devPut(id, song).then(() => dev.delMeta([fileKey(id, f.name)]));
   }
   let myTimer = null, myPending = null;
   function writeMy() {
@@ -1843,6 +2062,10 @@ Em   Am9   B7   Em
     if (c === 'bad_song') return 'That song could not be saved. It needs a title and some chords or lyrics.';
     if (c === 'songs_readonly') return 'The server is not allowed to change the songs folder. Check the folder setting and its owner on the server.';
     if (c === 'settings_readonly') return 'The server is not allowed to write to its settings folder. Check its owner on the server.';
+    if (c === 'file_type') return 'That kind of file cannot be attached. Guitar Pro, MusicXML and PDF files work.';
+    if (c === 'file_unreadable') return 'That file could not be read. It may be damaged, or not the kind its name says.';
+    if (c === 'too_large') return 'That file is too big. The limit is 40 MB.';
+    if (c === 'bad_shape') return 'That shape could not be saved. It needs a chord name and a fret for each string.';
     if (c === 'disk_full') return 'The server is out of disk space.';
     if (c === 'invalid_argument') return 'That could not be saved. You may only have view access to this songbook.';
     if (c === 'quota_exceeded') return 'The songbook is full. Delete a song to make room.';
@@ -1888,6 +2111,7 @@ Em   Am9   B7   Em
   }
   function startLocal() {
     state.mode = 'local';
+    try { setBook(localStorage.getItem(LS_BOOK)); } catch (e) {}
     try {
       const raw = localStorage.getItem(LS_SONGS);
       if (raw) { const o = JSON.parse(raw); Object.keys(o).forEach(k => state.songs.set(k, o[k])); }
@@ -1904,6 +2128,7 @@ Em   Am9   B7   Em
     hidePop();
     stopScroll();
     stopClick();
+    closeMusic();
     state.view = view;
     state.songId = view === 'song' ? id : null;
     state.confirmDelete = false;
@@ -1921,6 +2146,7 @@ Em   Am9   B7   Em
     hidePop();
     stopScroll();
     stopClick();
+    closeMusic();
     state.view = view;
     state.songId = id;
     state.confirmDelete = false;
@@ -2049,6 +2275,7 @@ Em   Am9   B7   Em
   }
   function resetAddForm() {
     state.editId = null; state.fileName = null; state.dirty = {}; state.cleaned = null;
+    offerFile(null);
     $('#paste').value = '';
     try { $('#file').value = ''; } catch (e) {}
     Object.keys(FIELDS).forEach(k => { $(FIELDS[k]).value = ''; });
@@ -2140,7 +2367,14 @@ Em   Am9   B7   Em
     btn.textContent = 'Saving…';
     state.songs.set(id, song);
     putSong(id, song).then(res => {
-      const saved = (res && res.id) || id;
+      const saved = (res && res.id) || id, keep = state.attach && $('#keep-file').checked ? state.attach : null;
+      if (keep) {
+        const only = E.fileKind(keep.name) === 'score' || song.body === PDF_ONLY;
+        keep.arrayBuffer().then(b => addFile(saved, keep.name, new Uint8Array(b))).then(() => {
+          if (only) { const now = state.songs.get(saved); now.my = Object.assign({}, now.my, { view: 'tab' }); putMy(saved, now.my); }
+          if (state.view === 'song' && state.songId === saved) { state.myFor = null; renderSong(); syncScroller(); }
+        }).catch(e => toast(writeErrorText(e)));
+      }
       toast(existing ? 'Changes saved' : (API ? 'Saved as a note in your vault' : 'Saved to your songbook'));
       resetAddForm();
       state.myFor = null;
@@ -2182,6 +2416,56 @@ Em   Am9   B7   Em
     });
     return pdfReady;
   }
+  // A file opened on this page can be kept with the song once it is saved.
+  function offerFile(f, keep) {
+    state.attach = f && canFiles() ? f : null;
+    $('#keep-row').hidden = !state.attach;
+    if (!state.attach) return;
+    $('#keep-file').checked = !!keep;
+    $('#keep-say').textContent = 'Keep ' + f.name + ' with the song';
+  }
+  function readScoreFile(f) {
+    if (f.size > 40e6) { toast(writeErrorText({ code: 'too_large' })); return; }
+    toast('Reading the tab…');
+    Promise.all([loadAlphaTab(), f.arrayBuffer()]).then(got => {
+      const score = got[0].importer.ScoreLoader.loadScoreFromBytes(new Uint8Array(got[1]), new got[0].Settings());
+      state.fileName = f.name.replace(/\.[^.]+$/, '.txt');
+      state.dirty = {};
+      $('#paste').value = sheetFromScore(score);
+      offerFile(f, true);
+      recompute();
+      toast(state.attach ? 'Read the tab. Save it, and it opens in the Tab view.' : 'Read what the tab says about the song.');
+    }).catch(() => toast('That file could not be read as a tab.'));
+  }
+  // What a tab file says about the song, written the way a chord sheet would be: title, tuning, sections and any chord names.
+  function sheetFromScore(score) {
+    const staves = score.tracks.map(t => t.staves[0]).filter(x => x && !x.isPercussion);
+    const staff = staves.find(x => x.stringTuning && x.stringTuning.tunings.length === 6) || staves[0];
+    const clean1 = x => String(x || '').replace(/[{}\n]/g, ' ').trim(), out = [], body = [];
+    const say = (k, v) => { if (v) out.push('{' + k + ': ' + v + '}'); };
+    say('title', clean1(score.title)); say('artist', clean1(score.artist)); say('tempo', score.tempo ? Math.round(score.tempo) : '');
+    if (staff) {
+      say('capo', staff.capo > 0 && staff.capo < 12 ? staff.capo : '');
+      const t = staff.stringTuning ? staff.stringTuning.tunings : [];
+      if (t.length === 6) say('tuning', t.slice().reverse().map(n => E.spell(E.mod(n, 12), null)).join(' '));
+      let row = [], last = '', found = false;
+      const flush = () => { if (row.length) body.push(row.join('  ')); row = []; };
+      score.masterBars.forEach((mb, i) => {
+        if (mb.section) { flush(); if (body.length) body.push(''); body.push('[' + (clean1(mb.section.text) || clean1(mb.section.marker) || 'Section').replace(/[\[\]]/g, '') + ']'); last = ''; }
+        const bar = staff.bars[i], names = [];
+        ((bar && bar.voices[0] && bar.voices[0].beats) || []).forEach(b => {
+          const nm = b.chord && clean1(b.chord.name).replace(/\s.*$/, '');
+          if (nm && E.classify(nm) === 'chords' && nm !== last) { names.push(nm); last = nm; found = true; }
+        });
+        if (names.length) row.push(names.join('  '));
+        if (row.length >= 4) flush();
+      });
+      flush();
+      if (!found) body.length = 0;
+    }
+    return out.concat('', body.length ? body : E.TAB_ONLY).join('\n');
+  }
+  const PDF_ONLY = '[Sheet Music]\nThis song is played from its PDF.';
   function readPdf(f) {
     toast('Reading the PDF…');
     Promise.all([loadPdfJs(), f.arrayBuffer()]).then(got => got[0].getDocument({ data: got[1], isEvalSupported: false }).promise).then(pdf => {
@@ -2194,15 +2478,28 @@ Em   Am9   B7   Em
       }
       return seq.then(() => ({ text: pages.filter(Boolean).join('\n\n'), count: count }));
     }).then(res => {
-      if (!res.text.trim()) { toast('That PDF has no text in it. It is probably a scan, which cannot be read here.'); return; }
+      if (!res.text.trim()) {
+        if (!canFiles()) { toast('That PDF has no text in it. It is probably a scan, which cannot be read here.'); return; }
+        state.fileName = f.name.replace(/\.pdf$/i, '.txt');
+        state.dirty = {};
+        $('#paste').value = PDF_ONLY;
+        offerFile(f, true);
+        recompute();
+        toast('That PDF is a scan, so it will be kept as pages to read.');
+        return;
+      }
       state.fileName = f.name.replace(/\.pdf$/i, '.txt');
       state.dirty = {};
       $('#paste').value = res.text;
+      offerFile(f, false);
       recompute();
       toast('Read ' + plural(res.count, 'page') + '. Check that the chords sit over the right words.');
     }, () => toast('That PDF could not be read.'));
   }
   function readFile(f) {
+    if (/\.ptb$/i.test(f.name)) { toast('Power Tab files cannot be opened here. Look for a Guitar Pro version of the song.'); return; }
+    if (E.fileKind(f.name) === 'score') { readScoreFile(f); return; }
+    offerFile(null);
     if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
       if (f.size > 15e6) { toast('That PDF is too big to read here.'); return; }
       readPdf(f);
@@ -2292,6 +2589,7 @@ Em   Am9   B7   Em
   }
   function renderSong() {
     const root = $('#song-root');
+    closeMusic();
     root.textContent = '';
     const id = state.songId, song = state.songs.get(id);
     if (!song) {
@@ -2301,7 +2599,7 @@ Em   Am9   B7   Em
       return;
     }
     state.renderedRev = song.rev;
-    if (state.myFor !== id) { state.my = Object.assign(E.defaultMy(song), song.my || {}); state.myFor = id; state.chartIdx = {}; state.scaleId = null; }
+    if (state.myFor !== id) { state.my = Object.assign(E.defaultMy(song), song.my || {}); state.myFor = id; state.chartIdx = {}; state.scaleId = null; state.fileIdx = 0; }
     const orig = soundingKey(song);
     const chips = h('div', { class: 'chips' });
     if (orig) chips.append(h('span', { class: 'chip' }, 'original key ' + E.keyName(orig)));
@@ -2355,6 +2653,7 @@ Em   Am9   B7   Em
           h('div', { class: 'sheet-bar' },
             h('p', { class: 'now', id: 'now', 'aria-live': 'polite' }),
             h('div', { class: 'tools' },
+              h('button', { class: 'btn secondary toggle', id: 't-tab', type: 'button', 'aria-pressed': 'false', hidden: true, onclick: toggleTab }, 'Tab'),
               h('button', { class: 'btn secondary toggle', id: 't-simple', type: 'button', 'aria-pressed': 'false', onclick: toggleSimple }, 'Simple chords'),
               h('button', { class: 'btn secondary toggle', id: 't-charts', type: 'button', 'aria-pressed': 'false', onclick: () => toggleExtra('showCharts', LS_CHARTS) }, 'Chord charts'),
               h('button', { class: 'btn secondary toggle', id: 't-scales', type: 'button', 'aria-pressed': 'false', onclick: () => toggleExtra('showScales', LS_SCALES) }, 'Scales'),
@@ -2370,6 +2669,7 @@ Em   Am9   B7   Em
               h('span', { id: 'notes-ai-status', 'aria-live': 'polite' }))),
           h('div', { class: 'extras', id: 'extras' }),
           h('div', { class: 'sheet', id: 'sheet' }),
+          h('div', { class: 'music', id: 'music', hidden: true }),
           h('div', { class: 'actions', id: 'actions' })),
         panel));
     wireSheet($('#sheet'));
@@ -2377,6 +2677,7 @@ Em   Am9   B7   Em
     renderFav();
     renderActions();
     updatePlay();
+    renderMusic();
   }
   function updatePlay() {
     const song = state.songs.get(state.songId), saved = state.my;
@@ -2504,6 +2805,8 @@ Em   Am9   B7   Em
           h('button', { class: 'btn ghost', type: 'button', onclick: () => { state.vaultAsk = null; renderActions(); } }, 'Leave it')));
       return;
     }
+    const pick = h('input', { type: 'file', id: 'attach', hidden: true, 'aria-label': 'Tab or PDF file', accept: '.gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.mxl,.xml,.capx,.pdf,.ptb',
+      onchange: e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) attachTo(id, f); } });
     const out = h('textarea', { id: 'md-out', readonly: true, hidden: true, 'aria-label': 'Note text to copy' });
     box.append(h('div', { class: 'row' },
       h('button', { class: 'btn secondary', type: 'button', onclick: () => openEdit(id) }, 'Edit'),
@@ -2520,7 +2823,8 @@ Em   Am9   B7   Em
           if (!e || e.code !== 'declined') toast('That file could not be saved here.');
         });
       } }, 'Save .md file') : null,
-      h('button', { class: 'btn ghost danger', type: 'button', onclick: () => { state.confirmDelete = true; renderActions(); } }, 'Delete')), out);
+      canFiles() && !song.example ? h('button', { class: 'btn secondary', type: 'button', onclick: () => pick.click() }, 'Attach a tab or PDF') : null,
+      h('button', { class: 'btn ghost danger', type: 'button', onclick: () => { state.confirmDelete = true; renderActions(); } }, 'Delete')), pick, out);
   }
   // ---------- on this device: back up and restore (standalone build) ----------
   const LS_BACKUP = 'songbook.backupAt';
@@ -2580,8 +2884,15 @@ Em   Am9   B7   Em
     const name = 'songbook-backup-' + now.getFullYear() + '-' + two(now.getMonth() + 1) + '-' + two(now.getDate()) + '.zip';
     loadZip().then(z => {
       const tree = {};
-      E.backupOf(ownSongs(), now.getTime()).forEach(f => { tree[f.path] = z.strToU8(f.text); });
-      return saveFile(name, z.zipSync(tree, { level: 6 }), 'application/zip');
+      const own = ownSongs(), made = E.backupOf(own, now.getTime());
+      made.forEach(f => { tree[f.path] = z.strToU8(f.text); });
+      if (state.book.length) tree['Guitar Chords/' + E.CHORDS_NOTE] = z.strToU8(state.bookText);
+      // Each song's tab and PDF files go in beside its note. The notes come back in the same order as the songs.
+      const jobs = [];
+      own.filter(e => e[1] && !e[1].example).forEach((e, i) => songFiles(e[1]).forEach(f => jobs.push(() => readFileOf(e[0], f).then(b => {
+        tree[E.attachName(made[i].path.replace(/\.md$/, ''), E.fileExt(f.name), n => !!tree[n])] = [b, { level: 0 }];
+      }))));
+      return jobs.reduce((p, job) => p.then(job), Promise.resolve()).then(() => saveFile(name, z.zipSync(tree, { level: 6 }), 'application/zip'));
     }).then(() => {
       try { localStorage.setItem(LS_BACKUP, String(now.getTime())); } catch (e) {}
       toast('Backup made: ' + name + '. Keep it somewhere other than this device.');
@@ -2593,7 +2904,7 @@ Em   Am9   B7   Em
       if (!/\.zip$/i.test(f.name)) return f.text().then(text => [{ path: f.name, text: text }]);
       return Promise.all([loadZip(), f.arrayBuffer()]).then(r => {
         const z = r[0], tree = z.unzipSync(new Uint8Array(r[1]));
-        return Object.keys(tree).filter(k => k.slice(-1) !== '/' && /\.(md|txt|json)$/i.test(k)).map(k => ({ path: k, text: z.strFromU8(tree[k]) }));
+        return Object.keys(tree).filter(k => k.slice(-1) !== '/').map(k => (/\.(md|txt|json)$/i.test(k) ? { path: k, text: z.strFromU8(tree[k]) } : E.fileKind(k) ? { path: k, bytes: tree[k] } : null)).filter(Boolean);
       });
     })).then(groups => [].concat.apply([], groups));
   }
@@ -2603,7 +2914,9 @@ Em   Am9   B7   Em
     writeMy();
     devBusy = 'restore';
     renderDeviceBar();
-    readBackupFiles(list).then(files => {
+    readBackupFiles(list).then(all => {
+      const files = all.filter(f => f.text != null), blobs = all.filter(f => f.bytes), landed = new Map();
+      const book = files.find(f => f.path.replace(/\\/g, '/').split('/').pop() === E.CHORDS_NOTE);
       const items = E.restoreOf(files), rows = [], now = Date.now();
       let added = 0, updated = 0, same = 0, kept = 0;
       const byName = new Map();
@@ -2620,9 +2933,11 @@ Em   Am9   B7   Em
           state.songs.set(newId, song);
           byName.set(name, newId);
           rows.push([newId, song]);
+          landed.set(it.path, newId);
           added++;
           return;
         }
+        landed.set(it.path, id);
         const noteSame = E.toMarkdown(old) === E.toMarkdown(Object.assign({}, old, it.song));
         const mineSame = !it.my || JSON.stringify(it.my) === JSON.stringify(old.my || null);
         if (noteSame && mineSame && (!it.fav || old.fav)) { same++; return; }
@@ -2637,9 +2952,21 @@ Em   Am9   B7   Em
         rows.push([id, song]);
         updated++;
       });
-      if (!items.length) { toast('No songs were found in that file.'); return null; }
-      return dev.putMany(rows).then(() => {
+      if (!items.length && !book) { toast('No songs were found in that file.'); return null; }
+      let shapes = 0, tabs = 0;
+      const after = [];
+      if (book) after.push(() => { let text = state.bookText; E.readBook(book.text).forEach(b => { const next = E.addToBook(text, b); if (next && next !== text) { text = next; shapes++; } }); return shapes ? dev.setMeta('chords', text).then(() => setBook(text)) : null; });
+      const beside = E.matchFiles(Array.from(landed.keys()), blobs.map(b => b.path.replace(/\\/g, '/')));
+      Object.keys(beside).forEach(note => beside[note].forEach(p => after.push(() => {
+        const id = landed.get(note), blob = blobs.find(b => b.path.replace(/\\/g, '/') === p);
+        // The same kind and size is taken to be the same file, so restoring twice does not double it.
+        if (songFiles(state.songs.get(id)).some(f => E.fileExt(f.name) === E.fileExt(p) && f.size === blob.bytes.length)) return null;
+        return addFile(id, p.split('/').pop(), blob.bytes).then(() => { tabs++; }, () => {});
+      })));
+      return after.reduce((q, job) => q.then(job), dev.putMany(rows)).then(() => {
         const parts = [];
+        if (tabs) parts.push(plural(tabs, 'tab file') + ' added');
+        if (shapes) parts.push(plural(shapes, 'chord shape') + ' added');
         if (added) parts.push(plural(added, 'song') + ' added');
         if (updated) parts.push(updated + ' updated');
         if (same) parts.push(same + ' already here');
@@ -2851,14 +3178,15 @@ Em   Am9   B7   Em
   function scrollRate() { return 2 + scroll.level * 2.5; }   // pixels a second
   // A first guess that takes a little over three minutes to cross the sheet.
   function suggestLevel() {
-    const sheet = $('#sheet');
+    const sheet = music ? $('#music') : $('#sheet');
     const rate = sheet ? Math.max(0, sheet.offsetHeight - window.innerHeight * 0.5) / 200 : 0;
     return Math.max(1, Math.min(10, Math.round((rate - 2) / 2.5)));
   }
   function syncScroller() {
     const song = state.view === 'song' ? state.songs.get(state.songId) : null;
-    $('#scroller').hidden = !song;
-    if (!song) return;
+    const playing = !!(song && music && music.kind === 'score');   // a tab follows its own cursor
+    $('#scroller').hidden = !song || playing;
+    if (!song || playing) return;
     if (!scroll.on) scroll.level = (state.my && state.my.scroll) || suggestLevel();
     $('#sc-level').textContent = scroll.level;
     $('#sc-play').textContent = scroll.on ? 'Pause' : 'Scroll';
@@ -2886,7 +3214,7 @@ Em   Am9   B7   Em
   }
   function startScroll() {
     if (scroll.on || state.view !== 'song') return;
-    const sheet = $('#sheet');
+    const sheet = music ? $('#music') : $('#sheet');
     if (sheet && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 1) {
       window.scrollTo(0, Math.max(0, sheet.getBoundingClientRect().top + window.scrollY - 12));
     }
@@ -2919,6 +3247,208 @@ Em   Am9   B7   Em
     } catch (e) {}
   }
 
+  // ---------- tabs and sheet music ----------
+  // Guitar Pro and MusicXML files are drawn and played by alphaTab, PDFs by pdf.js. Both are loaded the first time they are needed.
+  let tabReady = null;
+  function loadAlphaTab() {
+    if (!tabReady) tabReady = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'alphatab.min.js';
+      s.onload = () => { if (window.alphaTab) resolve(window.alphaTab); else { tabReady = null; reject(new Error('alphaTab missing')); } };
+      s.onerror = () => { tabReady = null; reject(new Error('alphaTab did not load')); };
+      document.head.append(s);
+    });
+    return tabReady;
+  }
+  let music = null;   // what is open now: { id, file, api, stop }
+  state.tabZoom = 1;
+  try { const z = parseFloat(localStorage.getItem(LS_ZOOM)); if (z >= 0.5 && z <= 2.5) state.tabZoom = z; } catch (e) {}
+  function tabOn(song) { return !!(state.my && state.my.view === 'tab' && canFiles() && songFiles(song).length); }
+  function toggleTab() {
+    const song = state.songs.get(state.songId);
+    if (tabOn(song)) delete state.my.view; else state.my.view = 'tab';
+    stopScroll();
+    putMy(state.songId, state.my);
+    renderMusic();
+    syncScroller();
+  }
+  function attachTo(id, f) {
+    if (/\.ptb$/i.test(f.name)) { toast('Power Tab files cannot be opened here. Look for a Guitar Pro version of the song.'); return; }
+    if (!E.fileKind(f.name)) { toast(writeErrorText({ code: 'file_type' })); return; }
+    toast('Adding ' + f.name + '…');
+    f.arrayBuffer().then(b => {
+      const bytes = new Uint8Array(b);
+      // A tab is opened once before it is kept, so a file that cannot be drawn is turned away here.
+      const check = E.fileKind(f.name) === 'score' ? loadAlphaTab().then(at => { try { at.importer.ScoreLoader.loadScoreFromBytes(bytes, new at.Settings()); } catch (e) { throw { code: 'file_unreadable' }; } }) : Promise.resolve();
+      return check.then(() => addFile(id, f.name, bytes));
+    }).then(() => {
+      toast(API ? 'Saved beside the song in your vault' : 'Kept with the song');
+      if (state.view !== 'song' || state.songId !== id) return;
+      state.my.view = 'tab';
+      state.fileIdx = songFiles(state.songs.get(id)).length - 1;
+      putMy(id, state.my);
+      renderSong();
+      syncScroller();
+    }).catch(e => toast(writeErrorText(e)));
+  }
+  function closeMusic() {
+    if (!music) return;
+    const m = music;
+    music = null;
+    m.closed = true;
+    if (m.stop) try { m.stop(); } catch (e) {}
+    if (m.api) try { m.api.destroy(); } catch (e) {}
+  }
+  function renderMusic() {
+    const root = $('#song-root'), box = $('#music'), btn = $('#t-tab'), id = state.songId, song = state.songs.get(id);
+    if (!box || !song) return;
+    closeMusic();
+    const files = canFiles() ? songFiles(song) : [], on = tabOn(song);
+    btn.hidden = !files.length;
+    btn.textContent = on ? 'Back to chords' : files.some(f => f.kind === 'score') ? 'Tab' : 'Sheet music';
+    btn.setAttribute('aria-pressed', String(on));
+    root.classList.toggle('tabbed', on);
+    box.hidden = !on;
+    box.textContent = '';
+    if (!on) return;
+    hidePop();
+    const idx = Math.min(state.fileIdx || 0, files.length - 1), file = files[idx];
+    const bar = h('div', { class: 'mu-bar' }), say = h('p', { class: 'cap', role: 'status' }, 'Opening…'), paper = h('div', { class: 'paper' });
+    box.append.apply(box, [
+      files.length > 1 ? h('div', { class: 'pick', role: 'group', 'aria-label': 'File' }, files.map((f, i) =>
+        h('button', { type: 'button', 'aria-pressed': String(i === idx), onclick: () => { state.fileIdx = i; renderMusic(); syncScroller(); } }, fileLabel(files, i)))) : null,
+      bar, say, paper, fileFoot(id, file)].filter(Boolean));
+    const m = music = { id: id, file: file, kind: file.kind, bar: bar, say: say, paper: paper };
+    const alive = () => music === m;
+    readFileOf(id, file).then(bytes => { if (alive()) return file.kind === 'pdf' ? openPdf(m, bytes, alive) : openScore(m, bytes, alive); })
+      .catch(() => { if (alive()) { say.textContent = 'That file could not be opened. It may have been moved or changed.'; paper.hidden = true; } });
+  }
+  function fileLabel(files, i) {
+    const what = files[i].kind === 'pdf' ? 'PDF' : 'Tab', same = files.filter(f => f.kind === files[i].kind);
+    return what + (same.length > 1 ? ' ' + (same.indexOf(files[i]) + 1) : '');
+  }
+  function fileFoot(id, file) {
+    const row = h('div', { class: 'row' });
+    const plain = () => {
+      row.textContent = '';
+      row.append(h('span', { class: 'cap' }, file.name),
+        h('button', { class: 'link', type: 'button', onclick: () => readFileOf(id, file).then(b => saveFile(file.name, b), () => toast('That file could not be opened.')) }, 'Download'),
+        h('button', { class: 'link', type: 'button', onclick: ask1 }, 'Remove this file'));
+    };
+    const ask1 = () => {
+      row.textContent = '';
+      row.append(h('span', null, 'Remove ' + file.name + ' from this song?'),
+        h('button', { class: 'btn secondary danger', type: 'button', onclick: () => dropFile(id, file).then(() => { state.fileIdx = 0; toast(API ? 'Moved to the songbook’s deleted folder' : 'File removed'); renderSong(); syncScroller(); }, e => toast(writeErrorText(e))) }, 'Remove it'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: plain }, 'Keep it'));
+    };
+    plain();
+    return row;
+  }
+  const STAVES = { tab: 'Tab', notes: 'Notes', both: 'Both' };
+  function openScore(m, bytes, alive) {
+    return loadAlphaTab().then(at => {
+      if (!alive()) return;
+      const css = getComputedStyle(document.documentElement), color = n => css.getPropertyValue(n).trim(), here = f => new URL(f, document.baseURI).href, N = at.NotationElement;
+      let staves = 'both';
+      try { staves = localStorage.getItem(LS_STAVES) || 'tab'; } catch (e) {}
+      if (!STAVES[staves]) staves = 'tab';
+      const profile = v => (v === 'tab' ? at.StaveProfile.Tab : v === 'notes' ? at.StaveProfile.Score : at.StaveProfile.ScoreTab);
+      const inner = h('div');   // the engine measures its own box, so the padding belongs to the one around it
+      m.paper.append(inner);
+      const api = m.api = new at.AlphaTabApi(inner, {
+        core: { engine: 'svg', scriptFile: here('alphatab.min.js'), smuflFontSources: new Map([[at.FontFileFormat.Woff2, here('bravura.woff2')]]), logLevel: at.LogLevel.Error },
+        display: { scale: state.tabZoom, padding: [6, 10], staveProfile: profile(staves), resources: { mainGlyphColor: color('--ink'), secondaryGlyphColor: color('--muted'), staffLineColor: color('--muted'), barSeparatorColor: color('--muted'), barNumberColor: color('--accent'), scoreInfoColor: color('--ink') } },
+        // The title, artist and tuning are already on the page.
+        notation: { elements: new Map([N.GuitarTuning, N.ScoreTitle, N.ScoreSubTitle, N.ScoreArtist, N.ScoreAlbum, N.ScoreWords, N.ScoreMusic, N.ScoreWordsAndMusic].map(x => [x, false])) },
+        player: { playerMode: at.PlayerMode.EnabledSynthesizer, soundFont: here('sonivox.sf3'), scrollOffsetY: -90 }
+      });
+      const fail = () => { if (alive()) { m.say.textContent = 'That tab could not be drawn.'; m.bar.hidden = true; } };
+      api.error.on(fail);
+      const play = h('button', { class: 'btn primary', type: 'button', disabled: true, onclick: () => api.playPause() }, 'Play');
+      const stopB = h('button', { class: 'btn secondary', type: 'button', disabled: true, onclick: () => api.stop() }, 'Stop');
+      const speed = h('select', { 'aria-label': 'Speed', onchange: e => { api.playbackSpeed = +e.target.value / 100; } }, [25, 50, 60, 70, 80, 90, 100, 110, 125].map(v => h('option', { value: v, selected: v === 100 }, v + '% speed')));
+      const flip = (label, set) => h('button', { class: 'btn secondary toggle', type: 'button', 'aria-pressed': 'false', onclick: e => { const on = e.currentTarget.getAttribute('aria-pressed') !== 'true'; e.currentTarget.setAttribute('aria-pressed', String(on)); set(on); } }, label);
+      m.playPause = () => { if (!play.disabled) api.playPause(); };
+      api.playerReady.on(() => { play.disabled = stopB.disabled = false; });
+      api.playerStateChanged.on(e => { play.textContent = e.state === 1 ? 'Pause' : 'Play'; if (e.state === 1) { stopScroll(); stopClick(); keepAwake(true); } });
+      api.scoreLoaded.on(score => {
+        if (!alive()) return;
+        const info = t => t.staves[0], strung = t => { const x = info(t); return !!(x && !x.isPercussion && x.stringTuning && x.stringTuning.tunings.length); };
+        const solo = flip('Solo', on => api.changeTrackSolo(api.tracks, on)), pick = h('div', { class: 'pick', role: 'group', 'aria-label': 'What to show' });
+        const show = v => {
+          const track = api.tracks[0] || score.tracks[0], ok = strung(track), use = ok ? v : 'notes';
+          pick.hidden = !ok;
+          Array.from(pick.children).forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute('data-v') === use)));
+          api.settings.display.staveProfile = info(track) && info(track).isPercussion ? at.StaveProfile.Default : profile(use);
+          api.settings.notation.rhythmMode = use === 'tab' ? at.TabRhythmMode.ShowWithBars : at.TabRhythmMode.Hidden;   // stems under the tab when there are no notes above it
+          api.updateSettings();
+          const x = info(track), t = ok ? x.stringTuning.tunings : [], names = t.slice().reverse().map(n => E.spell(E.mod(n, 12), null)).join(' '), tuned = t.length === 6 ? E.parseTuning(names) : null;
+          m.say.textContent = [tuned ? 'Tuning: ' + (tuned.tuning === 'custom' ? E.tuningTitle('custom', names) : E.tuningLabel(tuned.tuning)) + '.' : names ? 'Tuning: ' + names + '.' : '',
+            x && x.capo ? 'Capo on fret ' + x.capo + '.' : '', score.tempo ? Math.round(score.tempo) + ' bpm.' : '', 'Drag across bars to pick a part, then turn on Loop to repeat it.'].filter(Boolean).join(' ');
+        };
+        Object.keys(STAVES).forEach(v => pick.append(h('button', { type: 'button', 'data-v': v, onclick: () => { staves = v; try { localStorage.setItem(LS_STAVES, v); } catch (e) {} show(v); api.render(); } }, STAVES[v])));
+        m.bar.textContent = '';
+        m.bar.append(play, stopB, speed, flip('Loop', on => { api.isLooping = on; }), flip('Click', on => { api.metronomeVolume = on ? 1 : 0; }), flip('Count in', on => { api.countInVolume = on ? 1 : 0; }), pick);
+        if (score.tracks.length > 1) m.bar.append(h('select', { 'aria-label': 'Part', onchange: e => {
+          api.changeTrackSolo(score.tracks, false);
+          solo.setAttribute('aria-pressed', 'false');
+          const track = score.tracks[+e.target.value];
+          api.tracks[0] = track;
+          show(staves);
+          api.renderTracks([track]);
+        } }, score.tracks.map((t, i) => h('option', { value: i, selected: i === first(score) }, t.name || 'Part ' + (i + 1)))), solo);
+        show(staves);
+      });
+      const first = score => Math.max(0, score.tracks.findIndex(strungTrack));
+      const strungTrack = t => { const x = t.staves[0]; return !!(x && !x.isPercussion && x.stringTuning && x.stringTuning.tunings.length === 6); };
+      let score;
+      try { score = at.importer.ScoreLoader.loadScoreFromBytes(bytes, api.settings); } catch (e) { fail(); return; }
+      api.renderScore(score, [first(score)]);
+    });
+  }
+  function openPdf(m, bytes, alive) {
+    return loadPdfJs().then(lib => lib.getDocument({ data: bytes, isEvalSupported: false }).promise).then(pdf => {
+      if (!alive()) { pdf.destroy(); return; }
+      m.bar.hidden = true;
+      m.paper.classList.add('pages');
+      m.say.textContent = plural(pdf.numPages, 'page') + '. A PDF is read as it is, so key and capo do not change it.';
+      const pages = [];
+      // Pages are drawn as they come near the screen and let go again when far away, so a long book stays light.
+      const seen = new IntersectionObserver(list => list.forEach(x => { const pg = pages[+x.target.getAttribute('data-n')]; pg.near = x.isIntersecting; if (pg.near) draw(pg); else { pg.el.textContent = ''; pg.drawn = 0; } }), { rootMargin: '1500px 0px' });
+      const fit = () => Math.max(240, Math.min(m.paper.clientWidth - 26, 900)) * state.tabZoom;
+      function draw(pg) {
+        const w = Math.round(fit());
+        if (pg.drawn === w) return;
+        pg.drawn = w;
+        const sharp = Math.min(2, window.devicePixelRatio || 1), canvas = h('canvas', { role: 'img', 'aria-label': 'Page ' + pg.n });
+        const view = pg.page.getViewport({ scale: w * sharp / pg.w });
+        canvas.width = Math.round(view.width); canvas.height = Math.round(view.height);
+        pg.page.render({ canvasContext: canvas.getContext('2d'), viewport: view }).promise.then(() => { if (pg.drawn === w && pg.near) { pg.el.textContent = ''; pg.el.append(canvas); } }, () => {});
+      }
+      m.layout = () => { const w = fit(); pages.forEach(pg => { pg.el.style.width = w + 'px'; pg.el.style.height = (w * pg.h / pg.w) + 'px'; if (pg.near) draw(pg); }); };
+      let timer;
+      const resized = () => { clearTimeout(timer); timer = setTimeout(m.layout, 200); };
+      window.addEventListener('resize', resized);
+      m.stop = () => { window.removeEventListener('resize', resized); seen.disconnect(); pdf.destroy(); };
+      let seq = Promise.resolve();
+      for (let n = 1; n <= pdf.numPages; n++) seq = seq.then(() => pdf.getPage(n)).then(page => {
+        if (!alive()) return;
+        const v = page.getViewport({ scale: 1 }), pg = { page: page, n: n, w: v.width, h: v.height, el: h('div', { class: 'pdf-page', 'data-n': pages.length }) };
+        pages.push(pg);
+        m.paper.append(pg.el);
+        m.layout();
+        seen.observe(pg.el);
+      });
+      return seq.then(() => { if (alive()) syncScroller(); });
+    });
+  }
+  function zoomMusic(d) {
+    state.tabZoom = Math.max(0.5, Math.min(2.5, Math.round((state.tabZoom + d * 0.1) * 10) / 10));
+    try { localStorage.setItem(LS_ZOOM, String(state.tabZoom)); } catch (e) {}
+    if (music.layout) music.layout();
+    else if (music.api) { music.api.settings.display.scale = state.tabZoom; music.api.updateSettings(); music.api.render(); }
+  }
+
   // ---------- chord charts and scales ----------
   function sv(tag, attrs) {
     const el = document.createElementNS(SVGNS, tag);
@@ -2926,11 +3456,20 @@ Em   Am9   B7   Em
     for (let i = 2; i < arguments.length; i++) if (arguments[i] != null) el.append(document.createTextNode(String(arguments[i])));
     return el;
   }
-  // Every way to finger a chord in the current setup: the sheet's own voicing first, then the library's.
+  // Every way to finger a chord in the current setup: saved shapes first, then the sheet's own voicing, then the library's.
   function positionsFor(name) {
     const ps = state.play;
     if (!ps) return [];
     if (ps.inst === 'piano') return (E.pianoChord(name) || []).map(v => ({ keys: v.keys, sub: v.keys.map(k => k.name).join(' ') + ', ' + v.sub }));
+    const mine = E.bookCharts(state.book, name, ps.inst, stringsNow(ps).tuning), saved = mine.map(p => E.fretsOf(p).join());
+    return mine.concat(otherPositions(name, ps).filter(p => saved.indexOf(E.fretsOf(p).join()) < 0));
+  }
+  // What the saved shapes for this song are filed under. readable is false when the tuning is not six notes.
+  function stringsNow(ps) {
+    const own = ps.inst === 'guitar' && ps.song.tuning === 'custom', notes = own ? E.tuningNotes(ps.song.tuningText) : null;
+    return { inst: ps.inst, tuning: notes ? notes.join(' ') : '', readable: !own || !!notes };
+  }
+  function otherPositions(name, ps) {
     if (ps.inst === 'ukulele') return E.ukuleleCharts(name, LIB);
     let own = [], lib = [];
     if (E.mod(ps.off, 12) === 0) {
@@ -3005,6 +3544,9 @@ Em   Am9   B7   Em
       return card;
     }
     const idx = Math.min(state.chartIdx[name] || 0, list.length - 1), p = list[idx];
+    if (withNav && !p.keys && stringsNow(ps).readable) card.append(h('button', { class: 'star', type: 'button', 'aria-pressed': String(!!p.mine),
+      title: p.mine ? 'Take out of My Chords' : 'Save to My Chords', 'aria-label': (p.mine ? 'Take this ' + name + ' out of' : 'Save this ' + name + ' to') + ' My Chords',
+      onclick: e => { e.stopPropagation(); starShape(name, E.fretsOf(p), !p.mine); } }, p.mine ? '★' : '☆'));
     if (p.keys) card.append(pianoChartSvg(p.keys, name + ' on the piano: ' + p.sub));
     else card.append(chartSvg(p, name + ' chord chart, strings low to high ' + p.frets.join(' ') + (p.baseFret > 1 ? ', starting at fret ' + p.baseFret : '')));
     card.append(h('div', { class: 'chart-sub' }, p.sub || ''));
@@ -3013,6 +3555,44 @@ Em   Am9   B7   Em
       h('span', null, (idx + 1) + '/' + list.length),
       h('button', { type: 'button', 'aria-label': 'Next fingering for ' + name, onclick: e => { e.stopPropagation(); stepChart(name, 1, list.length); } }, '›')));
     return card;
+  }
+  function starShape(name, frets, on) {
+    const strings = stringsNow(state.play);
+    changeBook(on ? 'add' : 'remove', { inst: strings.inst, tuning: strings.tuning, name: name, frets: frets }).then(() => {
+      const at = positionsFor(name).findIndex(p => p.frets && E.fretsOf(p).join() === frets.join());
+      state.chartIdx[name] = Math.max(0, at);
+      redrawCharts();
+      toast(on ? 'Saved to My Chords. It comes up first in every song that uses ' + name + '.' : 'Taken out of My Chords');
+    }, e => toast(writeErrorText(e)));
+  }
+  function redrawCharts() {
+    document.querySelectorAll('.chart[data-chord]').forEach(el => el.replaceWith(chartCard(el.getAttribute('data-chord'), true)));
+  }
+  // Typing in a shape of your own, with the chart and its notes shown as you type.
+  function ownShape(ps, names) {
+    const strings = stringsNow(ps), count = strings.inst === 'ukulele' ? 4 : 6;
+    if (ps.inst === 'piano' || !strings.readable) return null;
+    const name = h('input', { id: 'own-name', autocomplete: 'off', list: 'own-names', maxlength: 24, value: names[0] || '' }), frets = h('input', { id: 'own-frets', autocomplete: 'off', spellcheck: 'false', maxlength: 24, placeholder: count === 4 ? '0 0 0 3' : 'x 3 2 0 1 0' });
+    const pic = h('div', { class: 'chart' }), say = h('span', { class: 'cap', 'aria-live': 'polite' }), save = h('button', { class: 'btn secondary', type: 'button', disabled: true }, 'Save to My Chords');
+    const read = () => E.tidyShape({ inst: strings.inst, tuning: strings.tuning, name: name.value, frets: frets.value });
+    const look = () => {
+      const e = read();
+      save.disabled = !e;
+      pic.textContent = '';
+      if (!e) { say.textContent = 'One fret for each of the ' + (count === 4 ? 'four' : 'six') + ' strings, lowest first. Use x for a string you do not play' + (ps.my.capo ? ', and count frets from the capo.' : '.'); return; }
+      const n = E.shapeNotes(e);
+      say.textContent = 'Plays ' + n.notes.join(' ') + '.' + (n.odd.length ? ' ' + n.odd.join(' and ') + (n.odd.length > 1 ? ' are' : ' is') + ' not in ' + e.name + ', so check it.' : '');
+      pic.append(chartSvg(E.bookCharts([e], e.name, e.inst, e.tuning)[0], e.name + ' as typed, strings low to high ' + e.frets.join(' ')));
+    };
+    [name, frets].forEach(x => x.addEventListener('input', look));
+    const keep = () => { const e = read(); if (e) { starShape(e.name, e.frets, true); frets.value = ''; look(); } };
+    frets.addEventListener('keydown', e => { if (e.key === 'Enter') keep(); });
+    save.addEventListener('click', keep);
+    look();
+    return h('details', { class: 'own' }, h('summary', null, 'Add your own shape'), h('div', { class: 'own-in' },
+      h('div', { class: 'f' }, h('label', { class: 'lbl', for: 'own-name' }, 'Chord'), name, h('datalist', { id: 'own-names' }, names.map(n => h('option', { value: n })))),
+      h('div', { class: 'f' }, h('label', { class: 'lbl', for: 'own-frets' }, 'Frets'), frets), pic,
+      h('div', { class: 'own-say' }, say, save)));
   }
   function stepChart(name, d, n) {
     state.chartIdx[name] = ((((state.chartIdx[name] || 0) + d) % n) + n) % n;
@@ -3084,7 +3664,7 @@ Em   Am9   B7   Em
       })));
       box.append(h('div', { class: 'box' },
         h('div', { class: 'box-h' }, h('h2', null, 'Chord charts'), h('span', { class: 'cap' }, chartsNote(ps))),
-        names.length ? h('div', { class: 'charts' }, names.map(n => chartCard(n, true))) : h('p', { class: 'cap' }, 'No chords found in this sheet.')));
+        names.length ? h('div', { class: 'charts' }, names.map(n => chartCard(n, true))) : h('p', { class: 'cap' }, 'No chords found in this sheet.'), ownShape(ps, names)));
     }
     if (state.showScales) box.append(scalesBox(ps));
   }
@@ -3137,6 +3717,7 @@ Em   Am9   B7   Em
     if (state.fs) s.style.setProperty('--fs', state.fs + 'px'); else s.style.removeProperty('--fs');
   }
   function bumpFs(d) {
+    if (music) { zoomMusic(d); return; }
     const s = $('#sheet');
     const cur = state.fs || parseFloat(getComputedStyle(s).fontSize) || 15;
     state.fs = Math.max(10, Math.min(26, Math.round(cur + d)));
@@ -3183,10 +3764,11 @@ Em   Am9   B7   Em
     const t = e.target, tag = t && t.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'A') return;
     e.preventDefault();
+    if (music && music.kind === 'score') { if (music.playPause) music.playPause(); return; }
     if (scroll.on) stopScroll(); else startScroll();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') { stopScroll(); stopClick(); }
+    if (document.visibilityState !== 'visible') { stopScroll(); stopClick(); if (music && music.api) try { music.api.pause(); } catch (e) {} }
     else if (state.view === 'song') keepAwake(true);
   });
   $('#view-song').addEventListener('click', () => keepAwake(true));

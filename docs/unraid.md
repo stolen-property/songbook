@@ -109,9 +109,10 @@ keeps running the old image. Songs and play settings are outside the container a
 
 - Each song: `Guitar Chords/<Artist>/<Title> - <Artist>.md`. The top of the note holds title, artist, key, capo,
   tuning and tempo; the sheet is in a `chords` code block.
+- Tabs and PDFs: beside the song's note, under the same name. Saved chord shapes: `Guitar Chords/_My Chords.md`.
 - Your key, capo, tuning, chord style, playing notes, scroll speed and favorites: `/config/state.json`,
   keyed by note path. Renaming a note in Obsidian resets these for that song; renaming it in the app keeps them.
-- Deleting a song in the app moves its note to `/config/deleted/`, named with the date and time. Nothing is
+- Deleting a song in the app moves its note, and any tab or PDF with it, to `/config/deleted/`, named with the date and time. Nothing is
   erased; to bring a song back, move its note back into `Guitar Chords/<Artist>/` and remove the date from the name.
 - A note is written beside its final place and renamed in, so Obsidian never sees half a note.
 

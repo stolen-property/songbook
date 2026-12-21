@@ -102,6 +102,23 @@ library only covers standard shapes, so for any other tuning the shapes are work
 (`fingerings` in the engine): familiar shapes go first where they still work, then the easiest to hold.
 `test/instruments.test.js` checks each one note by note.
 
+## My Chords
+
+The star on a chord chart saves that shape, and `Add your own shape` takes one typed in, with its notes checked as you
+type. Saved shapes come up first in every song that uses the chord on the same strings. They are kept in one note,
+`Guitar Chords/_My Chords.md`, that can be edited by hand: a heading names the tuning, then one shape to a line
+(`G  5 x 0 0 0 3`). Names are matched by their notes, so `Bb` and `A#` are the same chord.
+
+## Tabs and sheet music
+
+A song can carry Guitar Pro (`.gp`, `.gp3` to `.gp5`, `.gpx`), MusicXML (`.musicxml`, `.mxl`, `.xml`), Capella (`.capx`) and PDF files.
+`Attach a tab or PDF` on a song adds one, and opening one on the Add a song page starts a new song from it. Files sit beside the
+note under the same name, move with it when it is renamed, and go to the deleted folder with it. The `Tab` button
+shows only on songs that have a file.
+
+Tabs are drawn and played by [alphaTab](https://alphatab.net), loaded the first time one is opened. Its small
+"alphaTab.net" credit on longer scores has to stay visible under its terms. PDFs are shown page by page with pdf.js.
+
 ## Playing aids
 
 - Long lines wrap on a narrow screen. A chord line and its lyric are cut into pieces at word gaps and wrap together,
