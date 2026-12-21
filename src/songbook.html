@@ -294,11 +294,13 @@ button,input,select,textarea{font:inherit;color:inherit}
                 <option value="standard">Standard (E A D G B E)</option>
                 <option value="half">Half step down</option>
                 <option value="whole">Whole step down</option>
-                <option value="custom">Something else</option>
+                <option value="custom">Other, type it in</option>
               </select></div>
+            <div class="f w3" id="tunetext-box" hidden><label class="lbl" for="f-tunetext">Notes, lowest string first</label><input id="f-tunetext" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="60" placeholder="D A D G B E" aria-describedby="tune-help"></div>
             <div class="f w3"><label class="lbl" for="f-shift">Already transposed, semitones</label><input id="f-shift" type="number" min="-11" max="11" placeholder="0"></div>
           </div>
           <div class="row"><button type="button" class="link" id="swap">Swap title and artist</button></div>
+          <p class="cap" id="tune-help" hidden></p>
           <p class="cap" id="key-help">Key means the key the chord names are written in. If the sheet says to use a capo, put that fret in Capo.</p>
           <p id="paste-sum" hidden></p>
           <ul class="fixes" id="fixes" aria-label="What was cleaned up"></ul>
@@ -340,6 +342,10 @@ const Engine = (() => {
   const DEGREE_LETTER = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6];
   const STD_TUNING = [4, 9, 2, 7, 11, 4];
   const TUNING_NOTES = ['E A D G B E', 'Eb Ab Db Gb Bb Eb', 'D G C F A D'];
+  // Tunings with a name, lowest string first. A song stores the notes; the name is looked up to show it.
+  const NAMED_TUNINGS = [['Drop D', 'D A D G B E'], ['Double drop D', 'D A D G B D'], ['DADGAD', 'D A D G A D'], ['Open D', 'D A D F# A D'],
+    ['Open G', 'D G D G B D'], ['Open E', 'E B E G# B E'], ['Open A', 'E A E A C# E'], ['Open C', 'C G C G C E'],
+    ['Drop C#', 'C# G# C# F# A# D#'], ['Drop C', 'C G C F A D']];
 
   const CHORD_RE = /^([A-G][#b]?)((?:maj|min|dim|aug|sus|add|m|M|\+|°|ø|Δ|-)?\d{0,2}(?:(?:maj|min|dim|aug|sus|add|omit|no|M|b|#|\+|-|\/(?=\d))\d{0,2})*(?:\([^)\s]*\))?)(?:\/([A-G][#b]?))?(\**)$/;
   const FILLER_RE = /^(\|+|:\|+|\|+:|-+|–|—|\/+|%|x\d+|\d+x|N\.?C\.?|\.{2,}|…|~+|\*+|>|->|→|,)$/i;
@@ -628,20 +634,53 @@ const Engine = (() => {
 
   // ---- header details ----
   function tuneDownOf(tuning) { return tuning === 'half' ? 1 : tuning === 'whole' ? 2 : 0; }
+  // The notes in a tuning, however they were typed: "D A D G B E", "DADGBE", "dadgbe", "D-A-D-F#-A-D", "Eb Ab Db Gb Bb Eb".
+  // A small b is a flat unless reading it as the note B is what makes six strings.
+  function noteList(s) {
+    const t = String(s).replace(/♯/g, '#').replace(/♭/g, 'b').trim();
+    const cap = x => x[0].toUpperCase() + x.slice(1);
+    const apart = t.split(/[\s,\-\/|]+/).filter(Boolean);
+    if (apart.length > 1) return apart.every(x => /^[A-Ga-g][#b]?\d?$/.test(x)) ? apart.map(x => cap(x.replace(/\d$/, ''))) : null;
+    if (!/^(?:[A-Ga-g][#b]?)+$/.test(t)) return null;
+    const flats = t.match(/[A-Ga-g][#b]?/g).map(cap), plain = t.match(/[A-Ga-g]#?/g).map(cap);
+    return flats.length !== 6 && plain.length === 6 ? plain : flats;
+  }
+  function namedTuning(s) {
+    const k = String(s).replace(/♯/g, '#').replace(/\btuning\b/i, '').replace(/[\s\-]+/g, '').toLowerCase();
+    return NAMED_TUNINGS.find(x => x[0].replace(/\s/g, '').toLowerCase() === k) || null;
+  }
+  // Six note names, lowest string first, or null. Takes a name, the notes, or both ("Drop D (D A D G B E)").
+  function tuningNotes(s) {
+    const t = String(s == null ? '' : s).trim();
+    const inside = /\(([^)]*)\)/.exec(t);
+    const tries = [t.replace(/\btuning\b/i, '')].concat(inside ? [inside[1], t.replace(inside[0], '')] : []);
+    for (const x of tries) {
+      const named = namedTuning(x), notes = named ? named[1].split(' ') : noteList(x);
+      if (notes && notes.length === 6) return notes;
+    }
+    return null;
+  }
+  // The name and notes together, for showing: "Drop D (D A D G B E)".
+  function tuningTitle(tuning, text) {
+    const notes = tuning === 'custom' ? tuningNotes(text) : null;
+    if (!notes) return tuningLabel(tuning, text);
+    const pcs = notes.map(notePc).join(), hit = NAMED_TUNINGS.find(x => x[1].split(' ').map(notePc).join() === pcs);
+    return hit ? hit[0] + ' (' + notes.join(' ') + ')' : notes.join(' ');
+  }
   function parseTuning(s) {
     const t = String(s).trim();
     if (/half[\s-]*step\s*down|1\/2\s*step\s*down|\beb\s*(standard|tuning)/i.test(t)) return { tuning: 'half', text: '' };
     if (/(whole|full|one)[\s-]*step\s*down|\bd\s*standard/i.test(t)) return { tuning: 'whole', text: '' };
     if (/standard/i.test(t)) return { tuning: 'standard', text: '' };
-    const sep = t.split(/[\s,\-]+/).filter(Boolean);
-    const notes = sep.length === 6 && sep.every(x => /^[A-Ga-g][#b]?$/.test(x)) ? sep : (/^[A-G#b]{6,12}$/.test(t) ? t.match(/[A-G][#b]?/g) : null);
-    if (notes && notes.length === 6) {
-      const pcs = notes.map(x => notePc(x[0].toUpperCase() + x.slice(1)));
+    const notes = tuningNotes(t);
+    if (notes) {
+      const pcs = notes.map(notePc);
       for (let d = 0; d <= 2; d++) {
         if (pcs.every((p, i) => p === mod(STD_TUNING[i] - d, 12))) return { tuning: ['standard', 'half', 'whole'][d], text: '' };
       }
+      return { tuning: 'custom', text: notes.join(' ') };
     }
-    return { tuning: 'custom', text: t };
+    return { tuning: 'custom', text: /^custom tuning$/i.test(t) ? '' : t };
   }
   function parseCapo(v) {
     const t = String(v).trim();
@@ -684,7 +723,7 @@ const Engine = (() => {
   function valueFits(label, t, line) {
     if (label === 'key') return !!parseKey(t);
     if (label === 'capo') return /^(?:no(?:ne| capo)?|\d{1,2}(?:st|nd|rd|th)?(?:\s*fret)?)$/i.test(t);
-    if (label === 'tuning') return t.length <= 40 && (parseTuning(t).tuning !== 'custom' || /drop|open/i.test(t) || /^(?:[A-Ga-g][#b]?[\s,\-]*){6}$/.test(t));
+    if (label === 'tuning') return t.length <= 40 && (parseTuning(t).tuning !== 'custom' || /drop|open/i.test(t) || !!tuningNotes(t));
     if (label === 'tempo' || label === 'bpm') return /^\d{2,3}\b/.test(t);
     return t.length <= 60 && !readFields(t) && !parseSection(t) && classify(line) !== 'chords';
   }
@@ -692,6 +731,8 @@ const Engine = (() => {
     t = t.replace(/\s*[@|–—-]\s*ultimate[- ]?guitar(?:\.com)?\s*$/i, '');
     let m = /^(.+?)\s+(?:(?:acoustic|official|ukulele|guitar|bass)\s+)?(?:chords?|tabs?)(?:\s*\(ver(?:sion)?\.?\s*\d+\))?\s+by\s+(.+)$/i.exec(t);
     if (m) { meta.title = m[1].trim(); meta.artist = m[2].trim(); found.title = found.artist = true; return true; }
+    m = /^(?:(?:original|song)\s+key\s*(?::|is|of|=|-)?|key\s+(?:of|is|=|-)?)\s*([A-G][#b]?\s*(?:m|min|minor|maj|major)?)$/i.exec(t);
+    if (m) { applyMeta('key', m[1], meta, found); return true; }
     const fields = readFields(t);
     if (fields) {
       let want = null;
@@ -900,10 +941,11 @@ const Engine = (() => {
     if (found.key) read.push('key ' + (meta.headerKey || meta.key));
     if (found.bpm) read.push(meta.bpm + ' bpm');
     if (found.capo && meta.capo) read.push('capo ' + meta.capo);
-    if (found.tuning) read.push(tuningLabel(meta.tuning, meta.tuningText) + ' tuning');
+    if (found.tuning) read.push(tuningTitle(meta.tuning, meta.tuningText) + ' tuning');
     if (read.length) fixes.push({ text: 'Read ' + listOf(read) + ' from the header' });
     if (moved && parseKey(meta.key)) fixes.push({ ask: true, text: 'These chords sit ' + plural(Math.abs(moved), 'semitone') + (moved < 0 ? ' below' : ' above')
       + ' the original key of ' + keyName(shiftKey(parseKey(meta.key), srcOff - moved)) + ', so the song will open that way. Check it.' });
+    if (headKey && !moved && meta.key !== meta.headerKey) fixes.push({ text: 'Key ' + meta.headerKey + ' is how the song sounds. The chord names on this sheet are in ' + meta.key });
     if (found.title) fixes.push({ text: 'Picked up the title' + (meta.artist ? ' and artist' : '') });
     if (n.section) fixes.push({ text: 'Tidied ' + plural(n.section, 'section heading') });
     if (n.inline) fixes.push({ text: 'Lifted inline [chords] above the lyrics on ' + plural(n.inline, 'line') });
@@ -1140,11 +1182,12 @@ const Engine = (() => {
     }
     return out.map(o => Object.assign({ name: SCALES[o.id].name, iv: SCALES[o.id].iv }, o));
   }
-  function neckNotes(tonicPc, iv, last) {
+  function neckNotes(tonicPc, iv, last, tuningText) {
+    const own = tuningText ? tuningNotes(tuningText) : null, strings = own ? own.map(notePc) : STD_TUNING;
     const out = [];
     for (let s = 0; s < 6; s++) {
       for (let f = 0; f <= last; f++) {
-        const pc = mod(STD_TUNING[s] + f, 12);
+        const pc = mod(strings[s] + f, 12);
         if (iv.indexOf(mod(pc - tonicPc, 12)) >= 0) out.push({ string: s, fret: f, pc: pc, root: pc === tonicPc });
       }
     }
@@ -1241,7 +1284,7 @@ const Engine = (() => {
 
   return { mod, parseKey, keyName, shiftKey, spell, transposeChord, classify, render, collectChords, guessKey, clean,
     difficulty, sourceOffset, defaultMy, hasSpecialVoicings, playOptions, originalShapesOption, voicings,
-    toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, TUNING_NOTES,
+    toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, tuningTitle, tuningNotes, noteList, parseTuning, TUNING_NOTES, NAMED_TUNINGS,
     chartsFor, shapeToPosition, scalesFor, neckNotes, tonicName, vaultPath, simplifyChord, powerChord,
     segmentPair, chordOutline, layoutText, songFromNote, backupOf, restoreOf, SETTINGS_FILE };
 })();
@@ -1685,11 +1728,35 @@ Em   Am9   B7   Em
     if (state.dirty[name]) return;
     $(FIELDS[name]).value = value == null ? '' : value;
   }
+  // The tuning is a list of the usual ones plus a box for anything else. Picking "Other" opens the box.
+  E.NAMED_TUNINGS.forEach(x => $('#f-tuning').insertBefore(h('option', { value: x[1] }, x[0] === 'DADGAD' ? 'DADGAD' : x[0] + ' (' + x[1] + ')'), $('#f-tuning option[value="custom"]')));
+  function showTuning(tuning, text) {
+    const listed = tuning === 'custom' && E.NAMED_TUNINGS.some(x => x[1] === text);
+    $('#f-tuning').value = listed ? text : tuning || 'standard';
+    $('#f-tunetext').value = tuning === 'custom' && !listed ? text || '' : '';
+  }
+  function tuningField() {
+    const v = $('#f-tuning').value;
+    if (v === 'custom') return E.parseTuning($('#f-tunetext').value);
+    return ['standard', 'half', 'whole'].indexOf(v) >= 0 ? { tuning: v, text: '' } : { tuning: 'custom', text: v };
+  }
+  function tuningHelp() {
+    const typing = $('#f-tuning').value === 'custom', raw = $('#f-tunetext').value.trim(), el = $('#tune-help');
+    $('#tunetext-box').hidden = el.hidden = !typing;
+    if (!typing) return;
+    const t = E.parseTuning(raw), notes = E.noteList(raw);
+    el.textContent = !raw ? 'Type the six strings from lowest to highest, like D A D G B E, or a name like Open G.'
+      : t.tuning !== 'custom' ? 'That is ' + (t.tuning === 'standard' ? 'standard tuning' : E.tuningLabel(t.tuning)) + '. It will be saved that way.'
+      : E.tuningNotes(raw) ? 'Reads as ' + E.tuningTitle('custom', t.text) + '.'
+      : notes ? 'That is ' + plural(notes.length, 'note') + ', and a guitar has six strings. It will be saved the way you typed it.'
+      : 'This will be saved the way you typed it.';
+  }
   function resetAddForm() {
     state.editId = null; state.fileName = null; state.dirty = {}; state.cleaned = null;
     $('#paste').value = '';
     try { $('#file').value = ''; } catch (e) {}
-    Object.keys(FIELDS).forEach(k => { $(FIELDS[k]).value = k === 'tuning' ? 'standard' : ''; });
+    Object.keys(FIELDS).forEach(k => { $(FIELDS[k]).value = ''; });
+    showTuning('standard', '');
   }
   function renderAdd() {
     $('#add-h').textContent = state.editId ? 'Edit song' : 'Add a song';
@@ -1706,7 +1773,7 @@ Em   Am9   B7   Em
     if (raw.trim()) {
       const m = c.meta;
       setField('title', m.title); setField('artist', m.artist); setField('key', m.key);
-      setField('capo', m.capo || ''); setField('tuning', m.tuning); setField('bpm', m.bpm || ''); setField('shift', m.pasteShift || '');
+      setField('capo', m.capo || ''); if (!state.dirty.tuning) showTuning(m.tuning, m.tuningText); setField('bpm', m.bpm || ''); setField('shift', m.pasteShift || '');
     }
     const fx = $('#fixes');
     fx.textContent = '';
@@ -1726,7 +1793,12 @@ Em   Am9   B7   Em
     const keyText = $('#f-key').value.trim();
     const badKey = !!keyText && !E.parseKey(keyText);
     $('#f-key').setAttribute('aria-invalid', badKey ? 'true' : 'false');
+    // The header's key is often typed back in by hand, but it is the sounding key, not the one the chords are in.
+    const m = c && c.meta, typed = E.parseKey(keyText);
+    const sounding = !!(typed && m && m.headerKey && !m.pasteShift && m.key !== m.headerKey && E.keyName(typed) === m.headerKey);
+    tuningHelp();
     $('#key-help').textContent = badKey ? 'Write the key like G, F#m or Bb.'
+      : sounding ? 'The sheet says ' + m.headerKey + ' because that is how it sounds with the capo or tuning. The chord names are in ' + m.key + ', so ' + m.key + ' belongs here.'
       : 'Key means the key the chord names are written in. If the sheet says to use a capo, put that fret in Capo.';
     $('#save').disabled = !(c && c.body.trim() && $('#f-title').value.trim() && !badKey);
     pasteSummary();
@@ -1736,7 +1808,7 @@ Em   Am9   B7   Em
     const el = $('#paste-sum');
     const c = state.cleaned;
     const k = E.parseKey($('#f-key').value.trim());
-    const capo = clampInt($('#f-capo').value, 0, 11), td = E.tuneDownOf($('#f-tuning').value), moved = shiftField();
+    const capo = clampInt($('#f-capo').value, 0, 11), td = E.tuneDownOf(tuningField().tuning), moved = shiftField();
     if (!k || !c || !c.body.trim() || (!capo && !td && !moved)) { el.hidden = true; return; }
     let text = E.keyName(k) + ' shapes' + (capo ? ' with a capo on fret ' + capo : '') + (td ? ', tuned down,' : '') + ' sound in ' + E.keyName(E.shiftKey(k, capo - td)) + '.';
     if (moved) text = 'The original key is ' + E.keyName(E.shiftKey(k, capo - td - moved)) + '. This sheet is ' + plural(Math.abs(moved), 'semitone') + (moved < 0 ? ' lower: ' : ' higher: ') + text;
@@ -1754,12 +1826,11 @@ Em   Am9   B7   Em
     if (!c) return;
     const existing = state.editId ? state.songs.get(state.editId) : null;
     const key = E.parseKey($('#f-key').value.trim());
-    const tuning = $('#f-tuning').value;
+    const tuned = tuningField();
     const now = Date.now();
     const song = {
       title: $('#f-title').value.trim(), artist: $('#f-artist').value.trim(),
-      key: key ? E.keyName(key) : '', capo: clampInt($('#f-capo').value, 0, 11), tuning: tuning,
-      tuningText: tuning === 'custom' ? (c.meta.tuningText || (existing && existing.tuningText) || '') : '',
+      key: key ? E.keyName(key) : '', capo: clampInt($('#f-capo').value, 0, 11), tuning: tuned.tuning, tuningText: tuned.text,
       bpm: clampInt($('#f-bpm').value, 0, 300) || null, pasteShift: shiftField(),
       body: c.body, shapes: c.shapes, example: !!(existing && existing.example),
       rev: existing ? (existing.rev || 0) + 1 : 1, createdAt: existing ? existing.createdAt || now : now, updatedAt: now
@@ -1795,7 +1866,7 @@ Em   Am9   B7   Em
     state.editId = id;
     $('#paste').value = E.toPlain(s);
     $('#f-title').value = s.title || ''; $('#f-artist').value = s.artist || ''; $('#f-key').value = s.key || '';
-    $('#f-capo').value = s.capo || ''; $('#f-tuning').value = s.tuning || 'standard'; $('#f-bpm').value = s.bpm || ''; $('#f-shift').value = s.pasteShift || '';
+    $('#f-capo').value = s.capo || ''; showTuning(s.tuning, s.tuningText); $('#f-bpm').value = s.bpm || ''; $('#f-shift').value = s.pasteShift || '';
     Object.keys(FIELDS).forEach(k => { state.dirty[k] = true; });
     go('add');
   }
@@ -1931,7 +2002,7 @@ Em   Am9   B7   Em
     if (song.bpm) chips.append(h('span', { class: 'chip' }, song.bpm + ' bpm'));
     if (song.capo) chips.append(h('span', { class: 'chip' }, 'sheet uses capo ' + song.capo));
     if (song.pasteShift) chips.append(h('span', { class: 'chip' }, 'sheet is ' + Math.abs(song.pasteShift) + (song.pasteShift < 0 ? ' lower' : ' higher')));
-    if (song.tuning && song.tuning !== 'standard') chips.append(h('span', { class: 'chip' }, 'sheet tuned ' + E.tuningLabel(song.tuning, song.tuningText)));
+    if (song.tuning && song.tuning !== 'standard') chips.append(h('span', { class: 'chip' }, 'sheet tuned ' + E.tuningTitle(song.tuning, song.tuningText)));
     if (song.example) chips.append(h('span', { class: 'chip eg' }, 'example'));
 
     let panelOpen = true;
@@ -1951,7 +2022,7 @@ Em   Am9   B7   Em
         h('div', { class: 'grp-h' }, h('h2', null, 'Capo'), h('span', { class: 'cap', id: 'capo-cap' })),
         fretboard()),
       song.tuning === 'custom'
-        ? h('div', { class: 'grp' }, h('div', { class: 'grp-h' }, h('h2', null, 'Tuning')), h('p', { class: 'cap' }, 'This sheet uses its own tuning (' + (song.tuningText || 'not standard') + '). Key and capo changes assume you stay in it.'))
+        ? h('div', { class: 'grp' }, h('div', { class: 'grp-h' }, h('h2', null, 'Tuning')), h('p', { class: 'cap' }, (song.tuningText ? 'This sheet is tuned to ' + E.tuningTitle('custom', song.tuningText) : 'This sheet uses its own tuning') + '. Key and capo changes assume you stay in it.'))
         : h('div', { class: 'grp' },
           h('div', { class: 'grp-h' }, h('h2', null, 'Tuning')),
           h('div', { class: 'seg', id: 'seg' }, ['Standard', 'Half step down', 'Whole step down'].map((label, i) =>
@@ -2022,12 +2093,12 @@ Em   Am9   B7   Em
     document.querySelectorAll('#board .fret').forEach(b => b.setAttribute('aria-checked', String(Number(b.getAttribute('data-fret')) === my.capo)));
     document.querySelectorAll('#seg button').forEach(b => b.setAttribute('aria-pressed', String(Number(b.getAttribute('data-td')) === my.tuneDown)));
 
-    const tune = my.tuneDown === 1 ? ', tuned down a half step' : my.tuneDown === 2 ? ', tuned down a whole step' : '';
+    const tune = song.tuning === 'custom' && song.tuningText ? ', tuned to ' + E.tuningTitle('custom', song.tuningText) : my.tuneDown === 1 ? ', tuned down a half step' : my.tuneDown === 2 ? ', tuned down a whole step' : '';
     const withCapo = my.capo ? 'a capo on fret ' + my.capo : 'no capo';
     const sameAsSound = !shapesKey || !sound || shapesKey.pc === sound.pc;
     $('#now').textContent = (sameAsSound ? 'Play these chords with ' + withCapo + tune + '.' : 'Play ' + E.keyName(shapesKey) + ' shapes with ' + withCapo + tune + '.')
       + (sound ? ' It sounds in ' + soundName + '.' : '');
-    $('#sum-v').textContent = '· ' + soundName + (my.capo ? ', capo ' + my.capo : ', no capo') + (my.tuneDown ? ', tuned down' : '');
+    $('#sum-v').textContent = '· ' + soundName + (my.capo ? ', capo ' + my.capo : ', no capo') + (song.tuning === 'custom' ? ', own tuning' : my.tuneDown ? ', tuned down' : '');
 
     const map = chordMap(shapesKey);
     document.querySelectorAll('.modes button').forEach(b => b.setAttribute('aria-pressed', String((b.getAttribute('data-mode') === 'electric') === electric)));
@@ -2095,13 +2166,13 @@ Em   Am9   B7   Em
     const note = $('#shapes-note');
     note.textContent = '';
     if (E.mod(off, 12) === 0) {
-      note.textContent = (my.capo ? 'Fret numbers count from the capo. ' : '') + 'Strings run from low E to high E.';
+      note.textContent = (my.capo ? 'Fret numbers count from the capo. ' : '') + 'Strings run from lowest to highest.';
     } else if (vs.some(v => v.open)) {
       const o = E.originalShapesOption(song, my.shift);
       if (o) note.append('Voicings with open strings only fit the original shapes. To keep them in ' + soundName + ': ' + setupText(o) + '. ',
         h('button', { class: 'link', type: 'button', onclick: () => setMy({ capo: o.capo, tuneDown: o.tuneDown }) }, 'Use that setup'));
       else note.textContent = 'Voicings with open strings only fit the original shapes, and no capo or tuning within a whole step reaches ' + soundName + '.';
-    } else note.textContent = playable.length ? 'Moved along the neck to match. Strings run from low E to high E.' : 'The shapes on the sheet do not reach this key.';
+    } else note.textContent = playable.length ? 'Moved along the neck to match. Strings run from lowest to highest.' : 'The shapes on the sheet do not reach this key.';
   }
   function renderActions() {
     const box = $('#actions');
@@ -2624,7 +2695,7 @@ Em   Am9   B7   Em
       if (had) { const b = fresh.querySelectorAll('.chart-nav button')[d < 0 ? 0 : 1]; if (b) b.focus(); }
     });
   }
-  function neckSvg(key, iv, label) {
+  function neckSvg(key, iv, label, tuningText) {
     const last = 12, open = 16, nut = 34, fw = 34, top = 14, sp = 18, W = nut + last * fw + 10, H = top + 5 * sp + 30;
     const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': label });
     svg.append(sv('rect', { class: 'nk-board', x: nut, y: top - 8, width: last * fw, height: 5 * sp + 16, rx: 3 }));
@@ -2632,7 +2703,7 @@ Em   Am9   B7   Em
     svg.append(sv('line', { class: 'nk-nut', x1: nut, x2: nut, y1: top - 8, y2: top + 5 * sp + 8 }));
     for (let s = 0; s < 6; s++) svg.append(sv('line', { class: 'nk-str', x1: nut, x2: nut + last * fw, y1: top + (5 - s) * sp, y2: top + (5 - s) * sp }));
     [3, 5, 7, 9, 12].forEach(f => svg.append(sv('text', { class: 'nk-num', x: nut + (f - 0.5) * fw, y: H - 6 }, f)));
-    E.neckNotes(key.pc, iv, last).forEach(n => {
+    E.neckNotes(key.pc, iv, last, tuningText).forEach(n => {
       const x = n.fret === 0 ? open : nut + (n.fret - 0.5) * fw, y = top + (5 - n.string) * sp;
       svg.append(sv('circle', { class: n.root ? 'nk-note nk-root' : 'nk-note', cx: x, cy: y, r: 8 }));
       svg.append(sv('text', { class: n.root ? 'nk-t r' : 'nk-t', x: x, y: y + 0.5 }, E.spell(n.pc, key)));
@@ -2647,7 +2718,7 @@ Em   Am9   B7   Em
     const tonic = E.tonicName(ps.sound);
     let why = cur.chord ? cur.why.replace('%s', E.transposeChord(cur.chord, ps.off, ps.shapesKey)) : cur.why;
     if (cur.id === 'majPent') why += ' Same notes as ' + E.tonicName({ pc: E.mod(ps.sound.pc + 9, 12), minor: true }) + ' minor pentatonic.';
-    let cap = 'Filled dots are the root note. The low E string is at the bottom.';
+    let cap = 'Filled dots are the root note. The lowest string is at the bottom.';
     if (ps.shapesKey.pc !== ps.sound.pc) {
       cap = (ps.my.capo ? 'Fret numbers count from the capo, so it is drawn as ' : 'The guitar is tuned down, so it is drawn as ') + E.tonicName(ps.shapesKey) + ' ' + cur.name + '. ' + cap;
     }
@@ -2659,7 +2730,7 @@ Em   Am9   B7   Em
         if (b) b.focus();
       } }, tonic + ' ' + x.name))),
       h('p', null, why),
-      h('div', { class: 'scroll-x neck' }, neckSvg(ps.shapesKey, cur.iv, tonic + ' ' + cur.name + ' on the fretboard')),
+      h('div', { class: 'scroll-x neck' }, neckSvg(ps.shapesKey, cur.iv, tonic + ' ' + cur.name + ' on the fretboard', ps.song.tuning === 'custom' ? ps.song.tuningText : '')),
       h('p', { class: 'cap' }, cap));
   }
   function renderExtras() {
@@ -2751,6 +2822,8 @@ Em   Am9   B7   Em
   Object.keys(FIELDS).forEach(k => {
     $(FIELDS[k]).addEventListener('input', () => { state.dirty[k] = true; if (k === 'key') renderPreview(); validate(); });
   });
+  $('#f-tuning').addEventListener('change', () => { if ($('#f-tuning').value === 'custom') $('#f-tunetext').focus(); });
+  $('#f-tunetext').addEventListener('input', () => { state.dirty.tuning = true; validate(); });
   $('#swap').addEventListener('click', () => {
     const t = $('#f-title'), a = $('#f-artist'), v = t.value;
     t.value = a.value; a.value = v;

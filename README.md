@@ -89,6 +89,13 @@ style and notes are kept per guitar: acoustic at the top level of the song's `my
 - Electric: starts with no capo, puts movable shapes first in the chord charts, and `Power chords`
   rewrites the sheet as root-and-fifth chords.
 
+## Tunings
+
+`Tuning on the sheet` lists the usual tunings and has an `Other` choice with a box to type any tuning, lowest string
+first. `D A D G B E`, `DADGBE`, `dadgbe` and `Drop D` all read the same way. The note stores the six notes
+(`tuning: D A D G B E`) and the name is looked up for display. Scale diagrams follow a typed tuning. The chord
+library only covers standard shapes, so chord charts for other tunings come from the sheet's own shapes.
+
 ## Playing aids
 
 - Long lines wrap on a narrow screen. A chord line and its lyric are cut into pieces at word gaps and wrap together,
