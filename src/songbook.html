@@ -73,6 +73,20 @@ button,input,select,textarea{font:inherit;color:inherit}
 #paste{width:100%;min-height:440px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font:13px/1.45 var(--font-mono);white-space:pre;overflow:auto}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .row.end{justify-content:flex-end}
+.find{display:flex;flex-direction:column;gap:8px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.find-row,.find-links,.find-more{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#find-q{flex:1 1 180px;min-width:0;min-height:40px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+.find-links .btn,.find-more .btn,.grab-how .btn{text-decoration:none}
+.find-links .btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
+.find-more{margin-top:10px}
+.find-more .btn{min-height:34px;padding:6px 12px;font-size:13px}
+.grab-how>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--accent)}
+.grab-how ol{margin:10px 0 8px;padding-left:20px;display:flex;flex-direction:column;gap:8px}
+.grab-how .btn{min-height:32px;padding:5px 12px;font-size:13px;cursor:grab;vertical-align:middle;border-style:dashed}
+.grab-how #grab-base{overflow-wrap:anywhere}
+@media (hover:none),(pointer:coarse){.grab-how{display:none}}
+a.chip{text-decoration:none;color:var(--accent)}
+a.chip:hover{text-decoration:underline}
 #file{max-width:100%;font-size:13px;color:var(--muted)}
 .fields{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
 .f{display:flex;flex-direction:column;gap:4px;min-width:0;grid-column:span 2}
@@ -329,6 +343,24 @@ button,input,select,textarea{font:inherit;color:inherit}
       <div class="view-head"><h1 id="add-h">Add a song</h1></div>
       <div class="add-grid">
         <div class="add-in">
+          <div class="find" id="find-box" hidden>
+            <label class="lbl" for="find-q">Find it online</label>
+            <div class="find-row">
+              <input type="search" id="find-q" placeholder="Song or artist" autocomplete="off" enterkeyhint="search">
+              <span class="find-links" id="find-links"></span>
+            </div>
+            <p class="cap" id="find-help"></p>
+            <details class="grab-how" id="grab-how">
+              <summary>Set up the Send to Songbook button</summary>
+              <ol class="cap">
+                <li>Show your bookmarks bar: Ctrl+Shift+B, or Cmd+Shift+B on a Mac.</li>
+                <li>Drag this onto it: <a class="btn secondary" id="grab-link" href="#add">Send to Songbook</a></li>
+                <li>On a chord or tab page, press it. The sheet opens here, cleaned up and ready to save.</li>
+              </ol>
+              <p class="cap">It takes the text you have selected, or the sheet on the page when nothing is selected. Nothing is saved until you press Save. <span id="grab-base"></span></p>
+            </details>
+          </div>
+          <p class="notice" id="grab-note" hidden></p>
           <label class="lbl" for="paste">Paste a chord sheet</label>
           <textarea id="paste" spellcheck="false" placeholder="Paste chords and lyrics here, straight from wherever you found them."></textarea>
           <div class="row">
@@ -755,6 +787,7 @@ const Engine = (() => {
     else if (k === 'tuning') { const t = parseTuning(v); meta.tuning = t.tuning; meta.tuningText = t.text; found.tuning = true; }
     else if (k === 'bpm' || k === 'tempo') { const n = parseInt(v, 10); if (n >= 30 && n <= 300) { meta.bpm = n; found.bpm = true; } }
     else if (k === 'transposed') { const n = parseInt(String(v).replace(/−/g, '-'), 10); if (n && Math.abs(n) <= 11) meta.pasteShift = n; }
+    else if (k === 'source') { const u = webAddress(v); if (u) meta.source = u; }
     else return false;
     return true;
   }
@@ -882,7 +915,7 @@ const Engine = (() => {
   // ---- the cleaner ----
   function clean(raw, opts) {
     opts = opts || {};
-    const meta = { title: '', artist: '', key: '', capo: 0, tuning: 'standard', tuningText: '', bpm: null, keyGuessed: false, pasteShift: 0, headerKey: '' };
+    const meta = { title: '', artist: '', key: '', capo: 0, tuning: 'standard', tuningText: '', bpm: null, keyGuessed: false, pasteShift: 0, headerKey: '', source: '' };
     const found = {};
     const fixes = [];
     const repaired = repairText(raw == null ? '' : raw);
@@ -1558,6 +1591,7 @@ const Engine = (() => {
       'capo: ' + (song.capo ? song.capo : 'none'), 'tuning: ' + yamlStr(tuningLabel(song.tuning, song.tuningText))];
     if (song.bpm) fm.push('bpm: ' + song.bpm);
     if (song.pasteShift) fm.push('transposed: ' + song.pasteShift);
+    if (webAddress(song.source)) fm.push('source: ' + yamlStr(webAddress(song.source)));
     fm.push('tags: [song]', '---', '', '```chords', toPlain(song), '```', '');
     return fm.join('\n');
   }
@@ -1786,7 +1820,7 @@ const Engine = (() => {
       title: c.meta.title || name.replace(/\.(md|txt)$/i, ''),
       artist: c.meta.artist || (folder && folder !== 'Unknown artist' && folder !== 'Guitar Chords' ? folder : ''),
       key: c.meta.key || '', capo: c.meta.capo || 0, tuning: c.meta.tuning || 'standard', tuningText: c.meta.tuningText || '',
-      bpm: c.meta.bpm || null, pasteShift: c.meta.pasteShift || 0, body: c.body, shapes: c.shapes
+      bpm: c.meta.bpm || null, pasteShift: c.meta.pasteShift || 0, source: c.meta.source || '', body: c.body, shapes: c.shapes
     };
   }
   // entries: [[id, song]]. Example songs are left out. Returns [{ path, text }], the settings file last.
@@ -1824,6 +1858,153 @@ const Engine = (() => {
     }).filter(x => x.song.body && x.song.body.trim());
   }
 
+  // ---------- finding a song online, and taking one from a page that is open ----------
+  // The songbook never fetches from these sites itself. A search here only opens the site's own search page.
+  const FIND_SITES = [
+    { id: 'ug', name: 'Ultimate Guitar', url: 'https://www.ultimate-guitar.com/search.php?search_type=title&value=%s' },
+    { id: 'songsterr', name: 'Songsterr', url: 'https://www.songsterr.com/?pattern=%s' },
+    { id: 'web', name: 'Web search', url: 'https://www.google.com/search?q=%s', add: ' chords' }
+  ];
+  function findLinks(query) {
+    const q = String(query == null ? '' : query).replace(/\s+/g, ' ').trim().slice(0, 120);
+    return q ? FIND_SITES.map(s => ({ id: s.id, name: s.name, url: s.url.split('%s').join(encodeURIComponent(q + (s.add || ''))) })) : [];
+  }
+  // A plain web address, or nothing. Anything else, a script address above all, is refused.
+  function webAddress(v) {
+    const u = String(v == null ? '' : v).trim();
+    return /^https?:\/\/[^\s"'<>`\\]+$/i.test(u) && u.length <= 500 ? u : '';
+  }
+  function sourceHost(url) {
+    const m = /^https?:\/\/([^\/?#:]+)/i.exec(webAddress(url));
+    return m ? m[1].toLowerCase().replace(/^www\./, '') : '';
+  }
+  // What the "Send to Songbook" bookmark runs on the page being looked at. It is copied into the bookmark as text,
+  // so it stands alone, uses nothing else in this file, and has no comments inside. It reads only what the page
+  // already shows: the text that is selected, or else the largest block of preformatted text, along with the
+  // title and the header details (tuning, key, capo, tempo) printed above it. Nothing on the page is changed.
+  function grabFromPage(win) {
+    var doc = win.document, sel = win.getSelection ? win.getSelection() : null, i, j;
+    var trim = function (x) { return String(x == null ? '' : x).replace(/^\s+|\s+$/g, ''); };
+    var shown = function (el) {
+      var out = '', walk = function (n) {
+        var k, cs;
+        if (n.nodeType === 3) { out += n.nodeValue; return; }
+        if (n.nodeType !== 1 || /^(script|style|noscript|template)$/i.test(n.nodeName)) return;
+        if (/^br$/i.test(n.nodeName)) { out += '\n'; return; }
+        try { cs = win.getComputedStyle(n); if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return; } catch (e) {}
+        for (k = n.firstChild; k; k = k.nextSibling) walk(k);
+      };
+      try { walk(el); } catch (e) { out = ''; }
+      if (trim(out).split('\n').length < 3) out = el.innerText || el.textContent || out;
+      return out;
+    };
+    var picked = sel ? String(sel) : '', how = 'selection', sheet = picked;
+    if (picked.replace(/\s/g, '').length < 40) {
+      var pres = doc.querySelectorAll('pre'), texts = [], total = 0, best = '', t;
+      for (i = 0; i < pres.length; i++) {
+        if (pres[i].getClientRects && !pres[i].getClientRects().length) continue;
+        t = shown(pres[i]);
+        if (trim(t).split('\n').length >= 3) { texts.push(t); total += t.length; if (t.length > best.length) best = t; }
+      }
+      if (best) { how = 'pre'; sheet = best.length >= total * 0.6 ? best : texts.join('\n\n'); }
+      else { how = 'page'; sheet = (doc.querySelector('main, article, [role="main"]') || doc.body || doc.documentElement).innerText || ''; }
+    }
+    var lines = String((doc.body && doc.body.innerText) || '').split('\n'), sl = sheet.split('\n'), first = '', stop = lines.length;
+    var flat = function (x) { return trim(x).replace(/\s+/g, ' '); };
+    for (i = 0; i < sl.length && !first; i++) first = flat(sl[i]);
+    if (first) for (i = 0; i < lines.length; i++) if (flat(lines[i]) === first) { stop = i; break; }
+    var head = [], bpm = '', l, m, nx;
+    for (i = 0; i < lines.length; i++) {
+      l = trim(lines[i]);
+      if (!l || l.length > 200) continue;
+      if (!bpm) { m = /^(?:[A-Za-z]+\s+){0,2}(\d{2,3})\s*bpm\b/i.exec(l); if (m) bpm = m[1] + ' bpm'; }
+      if (i >= stop || head.length >= 8 || !/^(tuning|key|capo|tempo|bpm)\s*:/i.test(l)) continue;
+      head.push(l);
+      if (/:$/.test(l)) for (j = i + 1; j < lines.length && j < i + 4; j++) { nx = trim(lines[j]); if (nx) { head.push(nx.slice(0, 60)); break; } }
+    }
+    if (bpm) head.push(bpm);
+    var h1 = doc.querySelector('h1'), cands = [], title = '', c;
+    if (h1) { if (h1.parentElement) cands.push(h1.parentElement.innerText); cands.push(h1.innerText); }
+    cands.push(doc.title);
+    for (i = 0; i < cands.length && !title; i++) {
+      c = trim(String(cands[i] || '').replace(/\s+/g, ' ')).replace(/^\(\d+\)\s*/, '');
+      if (c && c.length <= 160 && (i === cands.length - 1 || /\S\s+(chords?|tabs?)\b.*\sby\s+\S/i.test(c))) title = c;
+    }
+    var loc = win.location;
+    return { v: 1, u: String(loc.origin + loc.pathname + loc.search).slice(0, 500), t: title, h: head, s: sheet.slice(0, 60000), k: how };
+  }
+  // The address a bookmark holds. Pressed on a page, it sends what grabFromPage found to the songbook at `base`,
+  // after the # so that it stays in the browser and is not sent to any server.
+  function bookmarklet(base) {
+    const fn = grabFromPage.toString().replace(/\s*\n\s*/g, ' ');
+    const code = '(function(){var d=(' + fn + ')(window);var u=' + JSON.stringify(String(base)) +
+      '+"#grab="+encodeURIComponent(JSON.stringify(d));var w=window.open(u,"_blank");if(!w)location.href=u;})();';
+    return 'javascript:' + encodeURIComponent(code);
+  }
+  // The title a page gives itself usually has the site's name on one end: "Song Chords by Artist | Some Site".
+  function pageTitle(t, host) {
+    // "(1)" is a count of notices, and "Official" is the site's label for its own version, not part of the song's name.
+    let title = String(t == null ? '' : t).replace(/\s+/g, ' ').trim().replace(/^\(\d+\)\s*/, '').replace(/^official\s+(?=\S+.*\s(?:chords?|tabs?)\b)/i, '').slice(0, 160);
+    const site = String(host || '').split('.').slice(-2, -1)[0] || '', flat = x => String(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const drop = (parts, lastToo) => {
+      const kept = site.length >= 4 ? parts.filter(x => flat(x).indexOf(flat(site)) < 0) : parts;
+      return !kept.length ? parts : kept.length === parts.length && lastToo && parts.length > 1 ? parts.slice(0, -1) : kept;
+    };
+    title = drop(title.split(/\s*[|@•·»]\s*/).filter(Boolean), true).join(' - ');
+    title = drop(title.split(/\s+[-–—]\s+/).filter(Boolean), false).join(' - ');
+    // A song or artist shouted in capitals is put back into ordinary ones. Short names like YMCA and T.N.T. are left alone.
+    const bare = x => x.replace(/\([^)]*\)/g, '').trim();
+    const calm = x => (/[A-Z]/.test(bare(x)) && !/[a-z]/.test(bare(x)) && (/\s/.test(bare(x)) || /^[A-Z]{5,}$/.test(bare(x)))
+      ? x.toLowerCase().replace(/(^|[\s(\-\/])([a-z])/g, (a, p, ch) => p + ch.toUpperCase()) : x);
+    return title.split(/(\s+by\s+|\s+[-–—]\s+)/i).map((x, i) => (i % 2 ? x.toLowerCase() : calm(x))).join('');
+  }
+  // Some pages put every line in a block of its own with a line break after it as well, which reads back with a
+  // blank line (or two) after every line. When no two lines touch anywhere, the extra spacing is taken back out.
+  function singleSpaced(text) {
+    const lines = String(text).split('\n'), runs = [];
+    let last = -1;
+    lines.forEach((l, i) => { if (!l.trim()) return; if (last >= 0) runs.push(i - last - 1); last = i; });
+    const least = runs.length >= 5 ? Math.min.apply(null, runs) : 0;
+    if (!least) return String(text);
+    const out = [];
+    let blanks = 0;
+    lines.forEach(l => {
+      if (!l.trim()) { blanks++; return; }
+      if (out.length) for (let k = Math.floor(blanks / (least + 1)); k > 0; k--) out.push('');
+      blanks = 0;
+      out.push(l);
+    });
+    return out.join('\n');
+  }
+  // A page sent by the bookmark, as the text it would have been had it been copied and pasted by hand.
+  function grabText(d) {
+    d = d && typeof d === 'object' ? d : {};
+    const one = x => String(x == null ? '' : x).replace(/\s+/g, ' ').trim();
+    const title = pageTitle(d.t, sourceHost(d.u));
+    const probe = {};
+    const reads = title && (readMetaLine(title, probe, {}) === true && probe.title || title.split(/\s+[-–—]\s+/).length === 2);
+    const top = (title ? [reads ? title : 'Title: ' + title] : []).concat((Array.isArray(d.h) ? d.h : []).slice(0, 10).map(one).filter(Boolean).map(l => l.slice(0, 200)));
+    const sheet = singleSpaced(String(d.s == null ? '' : d.s).replace(/\r\n?/g, '\n').slice(0, 200000)).replace(/^\s*\n/, '').replace(/\s+$/, '');
+    return (top.length && sheet ? top.join('\n') + '\n\n' : '') + sheet;
+  }
+  // What arrived in the page's address after #grab=, or null when nothing did.
+  function readGrab(hash) {
+    const m = /^#?grab=([\s\S]*)$/.exec(String(hash || ''));
+    if (!m) return null;
+    try {
+      const d = JSON.parse(decodeURIComponent(m[1]));
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return { text: '', source: '', how: '' };
+      const how = ['selection', 'pre', 'page'].indexOf(d.k) >= 0 ? d.k : '', text = grabText(d);
+      // Text that was picked out by hand is taken as it is. Anything else has to read as a sheet, or the box stays empty
+      // rather than filling up with a page's menus.
+      return { text: how === 'selection' || looksLikeSheet(clean(text).body) ? text : '', source: webAddress(d.u), how: how };
+    } catch (e) { return { text: '', source: '', how: '' }; }
+  }
+  function looksLikeSheet(body) {
+    const b = String(body || '');
+    return collectChords(b).total >= 2 || b.split('\n').filter(l => classify(l) === 'tab').length >= 3;
+  }
+
   return { mod, parseKey, keyName, shiftKey, spell, transposeChord, classify, render, collectChords, guessKey, clean,
     difficulty, sourceOffset, defaultMy, hasSpecialVoicings, playOptions, originalShapesOption, voicings,
     toPlain, toMarkdown, fileName, slug, tuneDownOf, tuningLabel, tuningTitle, tuningNotes, noteList, parseTuning, TUNING_NOTES, NAMED_TUNINGS,
@@ -1832,6 +2013,7 @@ const Engine = (() => {
     CHORDS_NOTE, chordId, parseFrets, tidyShape, readBook, addToBook, removeFromBook, bookCharts, fretsOf, shapeNotes, sameShape,
     fileExt, fileKind, fileLooksRight, matchFiles, attachName, TAB_ONLY,
     detectPitch, tunerStrings, tunerRead, tunerWords, midiHz,
+    FIND_SITES, findLinks, webAddress, sourceHost, grabFromPage, bookmarklet, pageTitle, singleSpaced, grabText, readGrab, looksLikeSheet,
     segmentPair, chordOutline, layoutText, songFromNote, backupOf, restoreOf, SETTINGS_FILE };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
@@ -1911,7 +2093,7 @@ Em   Am9   B7   Em
 
   const state = { view: 'songs', songId: null, songs: new Map(), status: 'loading', mode: null, query: '',
     editId: null, fileName: null, dirty: {}, cleaned: null, my: null, myFor: null, renderedRev: null, fs: null, confirmDelete: false,
-    play: null, book: [], bookText: '', attach: null, showCharts: false, showScales: false, showTuner: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
+    play: null, book: [], bookText: '', attach: null, source: '', grab: null, showCharts: false, showScales: false, showTuner: false, scaleId: null, chartIdx: {}, vaultAsk: null, problems: [] };
   let db = null, dl = null;
   // Set by the self-hosted server. When present, songs are notes in the vault, reached through its API.
   const API = typeof window.SONGBOOK_API === 'string' ? window.SONGBOOK_API : null;
@@ -2213,6 +2395,7 @@ Em   Am9   B7   Em
     try { window.scrollTo(0, 0); } catch (e) {}
   }
   function applyHash() {
+    if (takeGrab()) state.view = null;
     const hsh = (location.hash || '').slice(1);
     let view = 'songs', id = null;
     if (hsh === 'add') view = 'add';
@@ -2271,7 +2454,11 @@ Em   Am9   B7   Em
     $('#fav-filter').hidden = !anyFav;
     $('#fav-filter').setAttribute('aria-pressed', String(!!state.onlyFav));
     const shown = all.filter(x => (!state.onlyFav || x.s.fav) && (!q || (x.s.title + ' ' + x.s.artist).toLowerCase().indexOf(q) >= 0));
-    if (!shown.length) { list.append(h('p', { class: 'cap' }, 'No song matches that search.')); return; }
+    if (!shown.length) {
+      list.append(h('p', { class: 'cap' }, 'No song matches that search.'));
+      if (ONLINE && q) list.append(h('div', { class: 'find-more' }, h('span', { class: 'cap' }, 'Look for it online:'), findButtons(state.query)));
+      return;
+    }
     const groups = new Map();
     shown.forEach(x => { const a = x.s.artist || 'Unknown artist'; if (!groups.has(a)) groups.set(a, []); groups.get(a).push(x); });
     Array.from(groups.keys()).sort((a, b) => a.localeCompare(b)).forEach(artist => {
@@ -2350,8 +2537,63 @@ Em   Am9   B7   Em
       : notes ? 'That is ' + plural(notes.length, 'note') + ', and a guitar has six strings. It will be saved the way you typed it.'
       : 'This will be saved the way you typed it.';
   }
+  // ---------- finding a song online, and the Send to Songbook button ----------
+  // Outside links and a bookmark both need the songbook to have an address of its own.
+  const ONLINE = !!(API || STANDALONE);
+  function findButtons(query) {
+    const links = E.findLinks(query);
+    if (links.length) return links.map(l => h('a', { class: 'btn secondary', href: l.url, target: '_blank', rel: 'noopener noreferrer' }, l.name));
+    return E.FIND_SITES.map(x => h('a', { class: 'btn secondary', role: 'link', 'aria-disabled': 'true' }, x.name));
+  }
+  function renderFind() {
+    const box = $('#find-box');
+    box.hidden = !ONLINE || !!state.editId;
+    if (box.hidden) return;
+    const links = $('#find-links');
+    links.textContent = '';
+    links.append.apply(links, findButtons($('#find-q').value));
+  }
+  function setupFind() {
+    if (!ONLINE) return;
+    let drag = false;
+    try { drag = window.matchMedia('(hover: hover) and (pointer: fine)').matches; } catch (e) {}
+    $('#find-help').textContent = 'Opens that site\'s own search in a new tab. ' + (drag
+      ? 'Found the sheet? Send it here with the button below, or copy it and paste it in.'
+      : 'Found the sheet? Copy it there and paste it below.');
+    $('#find-q').addEventListener('input', renderFind);
+    $('#find-q').addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      const first = E.findLinks($('#find-q').value)[0];
+      e.preventDefault();
+      if (first) try { window.open(first.url, '_blank', 'noopener,noreferrer'); } catch (err) {}
+    });
+    const base = location.origin + location.pathname, a = $('#grab-link');
+    a.setAttribute('href', E.bookmarklet(base));
+    a.addEventListener('click', e => { e.preventDefault(); toast('Drag it to your bookmarks bar. Pressed there, it sends the page you are on.'); });
+    $('#grab-base').textContent = 'It opens this songbook: ' + base;
+  }
+  // A sheet sent by the bookmark arrives in the address, after #grab=. It is taken out of the address straight away.
+  function takeGrab() {
+    const got = E.readGrab(location.hash);
+    if (!got) return false;
+    try { history.replaceState(null, '', location.pathname + location.search + '#add'); } catch (e) { try { location.hash = 'add'; } catch (e2) {} }
+    resetAddForm();
+    state.source = got.source;
+    state.grab = { host: E.sourceHost(got.source), how: got.how, empty: !got.text.trim() };
+    $('#paste').value = got.text;
+    return true;
+  }
+  function grabNote() {
+    const el = $('#grab-note'), g = state.grab;
+    el.hidden = !g;
+    if (!g) return;
+    const from = g.host || 'that page';
+    el.textContent = g.empty
+      ? 'Nothing that reads as a chord sheet came across from ' + from + '. On that page, select the sheet with your mouse and press Send to Songbook again, or copy it and paste it below.'
+      : 'Sent from ' + from + (g.how === 'selection' ? ', from the text you selected' : '') + '. Check the details, then save.';
+  }
   function resetAddForm() {
-    state.editId = null; state.fileName = null; state.dirty = {}; state.cleaned = null;
+    state.editId = null; state.fileName = null; state.dirty = {}; state.cleaned = null; state.source = ''; state.grab = null;
     offerFile(null);
     $('#paste').value = '';
     try { $('#file').value = ''; } catch (e) {}
@@ -2362,6 +2604,7 @@ Em   Am9   B7   Em
     $('#add-h').textContent = state.editId ? 'Edit song' : 'Add a song';
     $('#save').textContent = state.editId ? 'Save changes' : 'Save to songbook';
     $('#try-example').hidden = !!state.editId;
+    renderFind();
     recompute();
   }
   let recTimer;
@@ -2370,6 +2613,12 @@ Em   Am9   B7   Em
     const raw = $('#paste').value;
     const c = E.clean(raw, { filename: state.fileName });
     state.cleaned = c;
+    // A sent sheet keeps its link back to the page until the box is emptied. After a page that sent nothing,
+    // whatever is put in the box by hand is on its own.
+    if (state.grab) {
+      if (state.grab.empty ? raw.trim() : state.grab.had && !raw.trim()) { state.grab = null; state.source = ''; }
+      else if (raw.trim()) state.grab.had = true;
+    }
     if (raw.trim()) {
       const m = c.meta;
       setField('title', m.title); setField('artist', m.artist); setField('key', m.key);
@@ -2383,6 +2632,7 @@ Em   Am9   B7   Em
     }
     renderPreview();
     validate();
+    grabNote();
   }
   function renderPreview() {
     const c = state.cleaned;
@@ -2432,6 +2682,7 @@ Em   Am9   B7   Em
       title: $('#f-title').value.trim(), artist: $('#f-artist').value.trim(),
       key: key ? E.keyName(key) : '', capo: clampInt($('#f-capo').value, 0, 11), tuning: tuned.tuning, tuningText: tuned.text,
       bpm: clampInt($('#f-bpm').value, 0, 300) || null, pasteShift: shiftField(),
+      source: E.webAddress(state.source) || E.webAddress(existing && existing.source),
       body: c.body, shapes: c.shapes, example: !!(existing && existing.example),
       rev: existing ? (existing.rev || 0) + 1 : 1, createdAt: existing ? existing.createdAt || now : now, updatedAt: now
     };
@@ -2685,6 +2936,7 @@ Em   Am9   B7   Em
     if (song.pasteShift) chips.append(h('span', { class: 'chip' }, 'sheet is ' + Math.abs(song.pasteShift) + (song.pasteShift < 0 ? ' lower' : ' higher')));
     if (song.tuning && song.tuning !== 'standard') chips.append(h('span', { class: 'chip' }, 'sheet tuned ' + E.tuningTitle(song.tuning, song.tuningText)));
     if (song.example) chips.append(h('span', { class: 'chip eg' }, 'example'));
+    if (ONLINE && E.sourceHost(song.source)) chips.append(h('a', { class: 'chip', href: E.webAddress(song.source), target: '_blank', rel: 'noopener noreferrer', title: 'Open the page this sheet came from' }, 'from ' + E.sourceHost(song.source)));
 
     let panelOpen = true;
     try { panelOpen = window.matchMedia('(min-width: 901px)').matches; } catch (e) {}
@@ -3968,6 +4220,7 @@ Em   Am9   B7   Em
   });
   $('#cancel-add').addEventListener('click', () => { const back = state.editId; resetAddForm(); if (back) go('song', back); else go('songs'); });
   $('#save').addEventListener('click', saveFromForm);
+  setupFind();
   document.addEventListener('click', e => { if (pop.pinned && !pop.el.contains(e.target)) hidePop(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop.target) hidePop(); });
   try { state.showCharts = localStorage.getItem(LS_CHARTS) === '1'; state.showScales = localStorage.getItem(LS_SCALES) === '1'; } catch (e) {}

@@ -127,6 +127,25 @@ in the engine (the YIN method) finds the note, the nearest string is picked unle
 how many cents flat or sharp it is. Browsers only allow the microphone on https pages and on localhost, so at a plain
 `http://` address the tuner plays notes and cannot listen. Sound is analysed in the page; nothing is stored or sent.
 
+## Finding a song and Send to Songbook
+
+On the Add page of the self-hosted and standalone copies, `Find it online` opens the typed song or artist on
+Ultimate Guitar, Songsterr or a web search, each in a new tab. A search of your own songs that finds nothing offers
+the same links. The songbook does not fetch anything from those sites: it only opens their own search page, without
+passing along its own address.
+
+`Send to Songbook` is a bookmark you drag to the browser's bookmarks bar from the Add page. Pressed on a chord or tab
+page, it reads what that page already shows (the text you have selected, or else the sheet in the page's
+preformatted block, plus the title and the tuning, key, capo and tempo printed above it) and opens the songbook's Add
+page with it filled in and cleaned. Nothing is saved until you press Save. What it found travels in the part of the
+address after `#`, which browsers do not send to any server, and the songbook removes it from the address at once.
+A page that only draws its music in a player has no sheet to read, and the songbook says so and leaves the box
+empty. The bookmark holds the address of the songbook it was dragged from, so drag it from the address you use.
+It needs a mouse and a bookmarks bar, so on a phone the steps are not shown and pasting stays the way in.
+
+A song added this way keeps a link back to its page: `source:` in the note's properties, shown on the song as
+`from <site>`. Only plain `http` and `https` addresses are kept.
+
 ## Playing aids
 
 - Long lines wrap on a narrow screen. A chord line and its lyric are cut into pieces at word gaps and wrap together,

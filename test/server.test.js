@@ -30,6 +30,19 @@ const call = async (method, url, body) => { const r = await fetch(base + url, { 
   const written = fs.readFileSync(note, 'utf8'); if (process.env.DEBUG) console.log(JSON.stringify(written));
   assert(written.startsWith('---\ntitle: Amazing Grace\nartist: John Newton\nkey: G\ncapo: none\ntuning: standard\nbpm: 80\ntags: [song]\n---\n\n```chords\n' + body + '\n```'));
   assert.strictEqual(fs.statSync(note).mode & 0o777, 0o644);
+  // a song sent from a web page keeps a link back to it in the note; anything that is not a plain web address is dropped
+  const from = 'https://tabs.example.com/tab/some-band/plain-song-chords-123';
+  r = await call('PUT', '/api/songs/sent-one', { title: 'Plain Song', artist: 'Some Band', key: 'G', body: '[Verse]\nG  C  D\nwords', shapes: [], source: from });
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.data.song.source, from);
+  const sentNote = path.join(songs, 'Some Band', 'Plain Song - Some Band.md');
+  assert(fs.readFileSync(sentNote, 'utf8').split('\n').indexOf('source: "' + from + '"') > 0);
+  r = await call('GET', '/api/songs');
+  assert.strictEqual(Object.values(r.data.songs).find(x => x.title === 'Plain Song').source, from);
+  assert.strictEqual(Object.values(r.data.songs).find(x => x.title === 'Shenandoah').source, '');
+  r = await call('PUT', '/api/songs/sent-two', { title: 'Sly Song', artist: 'Some Band', key: 'G', body: '[Verse]\nG  C  D\nwords', shapes: [], source: 'javascript:alert(1)' });
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.data.song.source, '');
+  assert(!/source/.test(fs.readFileSync(path.join(songs, 'Some Band', 'Sly Song - Some Band.md'), 'utf8')));
+  fs.rmSync(path.join(songs, 'Some Band'), { recursive: true });
   // a second song with the same title and artist is refused, not overwritten
   r = await call('PUT', '/api/songs/another', { title: 'Amazing Grace', artist: 'John Newton', body: 'different' });
   assert.strictEqual(r.status, 409); assert.strictEqual(r.data.error, 'exists'); assert.strictEqual(fs.readFileSync(note, 'utf8'), written);

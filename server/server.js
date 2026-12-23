@@ -124,7 +124,7 @@ async function library() {
         title: c.meta.title || path.basename(file).replace(/\.md$/i, ''),
         artist: c.meta.artist || (folder && folder !== 'Unknown artist' ? folder : ''),
         key: c.meta.key || '', capo: c.meta.capo || 0, tuning: c.meta.tuning || 'standard', tuningText: c.meta.tuningText || '',
-        bpm: c.meta.bpm || null, pasteShift: c.meta.pasteShift || 0, body: c.body, shapes: c.shapes,
+        bpm: c.meta.bpm || null, pasteShift: c.meta.pasteShift || 0, source: c.meta.source || '', body: c.body, shapes: c.shapes,
         rev: Math.round(st.mtimeMs), createdAt: Math.round(st.birthtimeMs || st.mtimeMs), updatedAt: Math.round(st.mtimeMs), path: rel
       } };
       parsed.set(rel, hit);
@@ -156,7 +156,7 @@ function tidy(input) {
   return {
     title: text(input.title, 200).trim(), artist: text(input.artist, 200).trim(), key: text(input.key, 8),
     capo: whole(input.capo, 0, 11), tuning: tuning, tuningText: tuning === 'custom' ? text(input.tuningText, 60) : '',
-    bpm: whole(input.bpm, 0, 300) || null, pasteShift: whole(input.pasteShift || 0, -11, 11), body: text(input.body, 200000), shapes: shapes
+    bpm: whole(input.bpm, 0, 300) || null, pasteShift: whole(input.pasteShift || 0, -11, 11), source: E.webAddress(input.source), body: text(input.body, 200000), shapes: shapes
   };
 }
 function within(rel) {

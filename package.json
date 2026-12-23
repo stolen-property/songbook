@@ -10,7 +10,8 @@
     "start": "node server/server.js",
     "e2e": "node test/visual/server.js",
     "build:site": "node tools/build-site.js",
-    "e2e:site": "node test/visual/site.js"
+    "e2e:site": "node test/visual/site.js",
+    "e2e:find": "node test/visual/find.js"
   },
   "devDependencies": {
     "@tombatossals/chords-db": "0.5.1"
